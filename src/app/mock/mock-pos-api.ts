@@ -1,6 +1,7 @@
 import { Injectable } from '@angular/core';
 import {
   BackupTarget,
+  Category,
   Cents,
   Customer,
   Devices,
@@ -14,10 +15,22 @@ import {
 } from '../core/models';
 import { Approval, JobCompletion, NewJob, NewSale, PosApi, StockReceipt } from '../core/pos-api';
 import * as engine from './engine';
-import { createSeed } from './seed';
+import { SEED_CATEGORIES, createSeed } from './seed';
 
 const DB_KEY = 'njss-prototype-v1';
 const SESSION_KEY = 'njss-prototype-user';
+
+/** Brings data saved in the browser before categories could be edited up to date. */
+export function upgrade(db: engine.MockDb): engine.MockDb {
+  if (db.categories) return db;
+  db.categories = structuredClone(SEED_CATEGORIES);
+  for (const product of db.products as (Product & { category?: string })[]) {
+    const match = db.categories.find((c) => c.name === product.category);
+    product.categoryId = (match ?? db.categories[0]).id;
+    delete product.category;
+  }
+  return db;
+}
 
 /** Stands in for the Go backend. Data lives in this browser's local storage. */
 @Injectable()
@@ -28,7 +41,7 @@ export class MockPosApi extends PosApi {
   private read(): engine.MockDb {
     try {
       const saved = localStorage.getItem(DB_KEY);
-      if (saved) return JSON.parse(saved);
+      if (saved) return upgrade(JSON.parse(saved));
     } catch {
       localStorage.removeItem(DB_KEY);
     }
@@ -96,6 +109,8 @@ export class MockPosApi extends PosApi {
   receiveCredit = (id: string, amount: Cents, method: PayMethod, reference: string) =>
     this.change((db, ctx) => engine.receiveCredit(db, ctx, id, amount, method, reference));
 
+  saveCategory = (category: Category) =>
+    this.change((db, ctx) => engine.saveCategory(db, ctx, category));
   saveProduct = (product: Product) =>
     this.change((db, ctx) => engine.saveProduct(db, ctx, product));
   receiveStock = (receipt: StockReceipt) =>

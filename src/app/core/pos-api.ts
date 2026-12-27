@@ -1,5 +1,6 @@
 import {
   BackupTarget,
+  Category,
   Cents,
   Customer,
   Job,
@@ -93,6 +94,7 @@ export abstract class PosApi {
     reference: string,
   ): Promise<void>;
 
+  abstract saveCategory(category: Category): Promise<Category>;
   abstract saveProduct(product: Product): Promise<Product>;
   abstract receiveStock(receipt: StockReceipt): Promise<void>;
   abstract adjustStock(productId: string, newStock: number, reason: string): Promise<void>;

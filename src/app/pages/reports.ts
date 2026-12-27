@@ -2,7 +2,7 @@ import { DatePipe } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ageCredit, daysBetween, sumBy } from '../core/calc';
-import { BACKUP_LABEL, CATEGORIES, MovementType } from '../core/models';
+import { BACKUP_LABEL, MovementType } from '../core/models';
 import { PosStore } from '../core/pos-store';
 import { KaratMark } from '../shared/icon';
 import { GramsPipe, MoneyPipe, QtyPipe } from '../shared/numbers';
@@ -109,10 +109,10 @@ type ReportId = (typeof REPORTS)[number]['id'];
                       <th class="num">Pieces</th>
                     </tr>
                   </thead>
-                  @for (g of stock(); track g.category) {
+                  @for (g of stock(); track g.category.id) {
                     <tbody>
                       <tr class="group">
-                        <td>{{ g.category }}</td>
+                        <td>{{ g.category.name }}</td>
                         <td class="num">{{ g.grams ? (g.grams | grams) : '' }}</td>
                         <td class="num">{{ g.pieces ? (g.pieces | qty: 'pcs') : '' }}</td>
                       </tr>
@@ -454,15 +454,18 @@ export class ReportsPage {
   }
 
   protected readonly stock = computed(() =>
-    CATEGORIES.map((category) => {
-      const products = this.store.data().products.filter((p) => p.category === category);
-      const total = (unit: string) =>
-        sumBy(
-          products.filter((p) => p.unit === unit),
-          (p) => p.stock,
-        );
-      return { category, products, grams: total('g'), pieces: total('pcs') };
-    }),
+    this.store
+      .data()
+      .categories.map((category) => {
+        const products = this.store.data().products.filter((p) => p.categoryId === category.id);
+        const total = (unit: string) =>
+          sumBy(
+            products.filter((p) => p.unit === unit),
+            (p) => p.stock,
+          );
+        return { category, products, grams: total('g'), pieces: total('pcs') };
+      })
+      .filter((g) => g.products.length),
   );
 
   protected readonly movement = computed(() => {

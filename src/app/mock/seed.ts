@@ -1,5 +1,5 @@
 import { dayKey, priceLine, rateFor, roundTotal, sumBy } from '../core/calc';
-import { Job, KARATS, Karat, PayMethod, Product, Sale, Settings } from '../core/models';
+import { Category, Job, KARATS, Karat, PayMethod, Product, Sale, Settings } from '../core/models';
 import {
   Ctx,
   MockDb,
@@ -20,6 +20,17 @@ import {
 
 const rs = (rupees: number) => rupees * 100;
 const g = (grams: number) => Math.round(grams * 1000);
+
+const READY = 'cat1';
+const CASTING = 'cat2';
+const TOOLS = 'cat3';
+const BOXES = 'cat4';
+export const SEED_CATEGORIES: Category[] = [
+  { id: READY, name: 'Ready-made jewelry' },
+  { id: CASTING, name: 'Casting products' },
+  { id: TOOLS, name: 'Tools & equipment' },
+  { id: BOXES, name: 'Jewelry boxes' },
+];
 
 const SETTINGS: Settings = {
   shopName: 'NJSS Jewelry Services & Shop',
@@ -51,12 +62,12 @@ const gold = (
   making: number,
   opening: number,
   reorder: number,
-  category: Product['category'] = 'Ready-made jewelry',
+  categoryId = READY,
   makingType: Product['makingType'] = 'PER_GRAM',
 ): Seed => ({
   code,
   name,
-  category,
+  categoryId,
   unit: 'g',
   karat,
   pricing: 'GOLD_RATE',
@@ -70,14 +81,14 @@ const gold = (
 const byGram = (
   code: string,
   name: string,
-  category: Product['category'],
+  categoryId: string,
   price: number,
   opening: number,
   reorder: number,
 ): Seed => ({
   code,
   name,
-  category,
+  categoryId,
   unit: 'g',
   karat: null,
   pricing: 'PER_GRAM',
@@ -91,7 +102,7 @@ const byGram = (
 const piece = (
   code: string,
   name: string,
-  category: Product['category'],
+  categoryId: string,
   price: number,
   opening: number,
   reorder: number,
@@ -99,7 +110,7 @@ const piece = (
 ): Seed => ({
   code,
   name,
-  category,
+  categoryId,
   unit: 'pcs',
   karat,
   pricing: 'FIXED',
@@ -109,11 +120,6 @@ const piece = (
   opening,
   reorder,
 });
-
-const READY = 'Ready-made jewelry';
-const TOOLS = 'Tools & equipment';
-const BOXES = 'Jewelry boxes';
-const CASTING = 'Casting products';
 
 const PRODUCTS: Seed[] = [
   gold('CH-101', 'Rope chain', '22K', rs(2500), 285.4, 100),
@@ -196,6 +202,7 @@ export function createSeed(now = new Date()): MockDb {
       creditAllowed,
       creditLimit: rs(limit),
     })),
+    categories: structuredClone(SEED_CATEGORIES),
     products: PRODUCTS.map(({ opening: _, reorder, ...p }, i) => ({
       ...p,
       id: `p${i + 1}`,

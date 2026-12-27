@@ -41,13 +41,10 @@ export interface Customer {
   creditLimit: Cents;
 }
 
-export const CATEGORIES = [
-  'Ready-made jewelry',
-  'Casting products',
-  'Tools & equipment',
-  'Jewelry boxes',
-] as const;
-export type Category = (typeof CATEGORIES)[number];
+export interface Category {
+  id: string;
+  name: string;
+}
 
 export type Unit = 'g' | 'pcs';
 export type PricingMethod = 'GOLD_RATE' | 'PER_GRAM' | 'FIXED';
@@ -57,7 +54,7 @@ export interface Product {
   id: string;
   code: string;
   name: string;
-  category: Category;
+  categoryId: string;
   unit: Unit;
   karat: Karat | null;
   pricing: PricingMethod;
@@ -271,6 +268,7 @@ export interface PosData {
   users: User[];
   rolePermissions: Record<RoleId, Permission[]>;
   customers: Customer[];
+  categories: Category[];
   products: Product[];
   goldRates: GoldRate[];
   priceChanges: PriceChange[];

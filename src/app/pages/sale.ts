@@ -11,7 +11,7 @@ import {
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { fmtMoney, fmtPercent, sumBy } from '../core/calc';
-import { CATEGORIES, Category, Payment, Product } from '../core/models';
+import { Payment, Product } from '../core/models';
 import { Approval } from '../core/pos-api';
 import { PosStore, errorText } from '../core/pos-store';
 import { UiService } from '../core/ui.service';
@@ -93,9 +93,13 @@ export class SaleDraft {
           >
             All
           </button>
-          @for (c of categories; track c) {
-            <button type="button" [attr.aria-pressed]="category() === c" (click)="category.set(c)">
-              {{ c }}
+          @for (c of store.data().categories; track c.id) {
+            <button
+              type="button"
+              [attr.aria-pressed]="category() === c.id"
+              (click)="category.set(c.id)"
+            >
+              {{ c.name }}
             </button>
           }
         </div>
@@ -131,7 +135,13 @@ export class SaleDraft {
             </span>
           </button>
         } @empty {
-          <p class="empty">No product matches “{{ query() }}”. Try part of the name or code.</p>
+          <p class="empty">
+            @if (query()) {
+              No product matches “{{ query() }}”. Try part of the name or code.
+            } @else {
+              No products on sale in this category yet.
+            }
+          </p>
         }
       </div>
 
@@ -252,9 +262,8 @@ export class SalePage {
   private readonly list = viewChild.required<ElementRef<HTMLElement>>('list');
   private readonly amount = viewChild<ElementRef<HTMLInputElement>>('amount');
 
-  protected readonly categories = CATEGORIES;
   protected readonly query = signal('');
-  protected readonly category = signal<Category | null>(null);
+  protected readonly category = signal<string | null>(null);
   protected readonly active = signal(0);
   protected readonly selected = signal<Product | null>(null);
   protected readonly qty = signal<number | null>(null);
@@ -271,7 +280,7 @@ export class SalePage {
       .products.filter(
         (p) =>
           p.active &&
-          (!this.category() || p.category === this.category()) &&
+          (!this.category() || p.categoryId === this.category()) &&
           words.every((w) => `${p.code} ${p.name} ${p.karat ?? ''}`.toLowerCase().includes(w)),
       );
   });

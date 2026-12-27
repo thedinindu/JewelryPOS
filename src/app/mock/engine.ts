@@ -13,6 +13,7 @@ import {
 } from '../core/calc';
 import {
   BackupTarget,
+  Category,
   Cents,
   CreditEntry,
   Customer,
@@ -460,12 +461,24 @@ const makingText = (p: Product) =>
     ? fmtPercent(p.making)
     : `Rs. ${fmtMoney(p.making)} ${p.makingType === 'PER_GRAM' ? 'per gram' : 'per item'}`;
 
+export function saveCategory(db: MockDb, ctx: Ctx, category: Category): Category {
+  requirePermission(db, ctx, 'INVENTORY_EDIT');
+  const name = category.name.trim();
+  if (!name) fail('Enter the category name.');
+  const same = db.categories.find(
+    (c) => c.id !== category.id && c.name.toLowerCase() === name.toLowerCase(),
+  );
+  if (same) fail(`There is already a category called ${same.name}.`);
+  return upsert(db, db.categories, { ...category, name });
+}
+
 export function saveProduct(db: MockDb, ctx: Ctx, product: Product): Product {
   requirePermission(db, ctx, 'INVENTORY_EDIT');
   if (!product.code.trim() || !product.name.trim()) fail('Enter a product code and name.');
   if (db.products.some((p) => p.id !== product.id && p.code === product.code)) {
     fail(`Product code ${product.code} is already used.`);
   }
+  if (!db.categories.some((c) => c.id === product.categoryId)) fail('Choose a category.');
   if (product.pricing === 'GOLD_RATE' && (product.unit !== 'g' || !product.karat)) {
     fail('Gold rate products must be sold in grams and have a karat.');
   }

@@ -30,6 +30,7 @@ export class PosStore {
   readonly now = signal(new Date());
 
   readonly settings = computed(() => this.data().settings);
+  readonly categories = computed(() => byId(this.data().categories));
   readonly products = computed(() => byId(this.data().products));
   readonly customers = computed(() => byId(this.data().customers));
   readonly users = computed(() => byId(this.data().users));

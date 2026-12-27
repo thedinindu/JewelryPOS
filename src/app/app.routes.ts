@@ -11,7 +11,7 @@ const signedIn: CanActivateFn = () =>
 const allowed =
   (permission: Permission): CanActivateFn =>
   () =>
-    inject(PosStore).can(permission) || inject(Router).createUrlTree(['/today']);
+    inject(PosStore).can(permission) || inject(Router).createUrlTree(['/home']);
 
 export const routes: Routes = [
   { path: 'login', component: Login },
@@ -20,8 +20,8 @@ export const routes: Routes = [
     component: Shell,
     canActivate: [signedIn],
     children: [
-      { path: '', pathMatch: 'full', redirectTo: 'today' },
-      { path: 'today', loadComponent: () => import('./pages/today').then((m) => m.Today) },
+      { path: '', pathMatch: 'full', redirectTo: 'home' },
+      { path: 'home', loadComponent: () => import('./pages/home').then((m) => m.HomePage) },
       { path: 'sale', loadComponent: () => import('./pages/sale').then((m) => m.SalePage) },
       { path: 'new-job', loadComponent: () => import('./pages/new-job').then((m) => m.NewJobPage) },
       { path: 'jobs', loadComponent: () => import('./pages/jobs').then((m) => m.JobsPage) },

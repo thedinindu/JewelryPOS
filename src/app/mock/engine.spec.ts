@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { ageCredit, formatScaled, parseScaled, priceLine, refundFor, sumBy } from '../core/calc';
 import { CreditEntry, Payment, Product } from '../core/models';
 import * as engine from './engine';
+import { upgrade } from './mock-pos-api';
 import { createSeed } from './seed';
 
 const NOW = new Date(2026, 5, 15, 14, 0);
@@ -155,6 +156,32 @@ describe('jobs', () => {
     );
     expect(engine.completeJob(db, cashier, job.id, priced(['s1', 's2'])).status).toBe('COMPLETED');
     expect(() => engine.completeJob(db, cashier, job.id, priced(['s1', 's2']))).toThrow(/closed/);
+  });
+});
+
+describe('categories', () => {
+  const admin = { userId: 'u1', at: NOW };
+
+  it('adds and renames a category, but never makes two with the same name', () => {
+    const added = engine.saveCategory(db, admin, { id: '', name: ' Watches ' });
+    expect(added.name).toBe('Watches');
+    engine.saveProduct(db, admin, { ...product('BX-701'), categoryId: added.id });
+    engine.saveCategory(db, admin, { ...added, name: 'watches' });
+    expect(db.categories.filter((c) => c.name === 'watches')).toHaveLength(1);
+    expect(product('BX-701').categoryId).toBe(added.id);
+    expect(() => engine.saveCategory(db, admin, { id: '', name: 'WATCHES' })).toThrow(/already/);
+    expect(() => engine.saveCategory(db, admin, { id: '', name: ' ' })).toThrow(/Enter/);
+    expect(() => engine.saveCategory(db, cashier, { id: '', name: 'X' })).toThrow(/permission/);
+  });
+
+  it('keeps data saved before categories could be edited', () => {
+    const { categories, ...old } = structuredClone(db);
+    const products = old.products.map(({ categoryId, ...p }) => ({
+      ...p,
+      category: categories.find((c) => c.id === categoryId)!.name,
+    }));
+    const saved = { ...old, products } as unknown as engine.MockDb;
+    expect(upgrade(saved)).toEqual(db);
   });
 });
 

@@ -7,7 +7,7 @@ import { PosStore } from '../core/pos-store';
 import { MoneyPipe, QtyPipe } from '../shared/numbers';
 
 @Component({
-  selector: 'app-today',
+  selector: 'app-home',
   imports: [DatePipe, MoneyPipe, QtyPipe, RouterLink],
   template: `
     <div class="page">
@@ -252,7 +252,7 @@ import { MoneyPipe, QtyPipe } from '../shared/numbers';
     }
   `,
 })
-export class Today {
+export class HomePage {
   protected readonly store = inject(PosStore);
   protected readonly label = BACKUP_LABEL;
   protected readonly abs = Math.abs;

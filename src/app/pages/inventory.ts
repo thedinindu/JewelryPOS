@@ -1,11 +1,21 @@
 import { DatePipe } from '@angular/common';
-import { Component, OnInit, computed, inject, input, output, signal } from '@angular/core';
+import {
+  Component,
+  OnInit,
+  computed,
+  inject,
+  input,
+  linkedSignal,
+  output,
+  signal,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { fmtMoney, fmtPercent, fmtQty } from '../core/calc';
-import { CATEGORIES, Category, KARATS, MovementType, Product, Unit } from '../core/models';
+import { Category, KARATS, MovementType, Product, Unit } from '../core/models';
 import { PosStore, errorText } from '../core/pos-store';
 import { UiService } from '../core/ui.service';
+import { CategoryPicker } from '../shared/category-picker';
 import { Dialog } from '../shared/dialog';
 import { Icon, KaratMark } from '../shared/icon';
 import { MoneyPipe, NumInput, QtyPipe } from '../shared/numbers';
@@ -18,8 +28,47 @@ export const MOVEMENT_LABEL: Record<MovementType, string> = {
 };
 
 @Component({
+  selector: 'app-category-form',
+  imports: [Dialog, FormsModule],
+  template: `
+    <app-dialog title="New category" width="420px" (closed)="closed.emit()">
+      <form id="category-form" class="form-grid" (ngSubmit)="save()">
+        <label class="field full">
+          <span>Category name</span>
+          <input class="input" name="name" maxlength="30" [(ngModel)]="name" />
+        </label>
+        @if (error()) {
+          <p class="error full" role="alert">{{ error() }}</p>
+        }
+      </form>
+      <div dialog-actions>
+        <button type="button" class="btn" (click)="closed.emit()">Cancel</button>
+        <button type="submit" form="category-form" class="btn primary">Save category</button>
+      </div>
+    </app-dialog>
+  `,
+})
+export class CategoryForm {
+  private readonly store = inject(PosStore);
+  readonly startWith = input('');
+  readonly saved = output<Category>();
+  readonly closed = output<void>();
+  protected readonly name = linkedSignal(() => this.startWith());
+  protected readonly error = signal('');
+
+  protected async save() {
+    const category = { id: '', name: this.name() };
+    try {
+      this.saved.emit(await this.store.run((api) => api.saveCategory(category)));
+    } catch (e) {
+      this.error.set(errorText(e));
+    }
+  }
+}
+
+@Component({
   selector: 'app-product-form',
-  imports: [Dialog, FormsModule, MoneyPipe, NumInput],
+  imports: [CategoryForm, CategoryPicker, Dialog, FormsModule, MoneyPipe, NumInput],
   template: `
     <app-dialog
       [title]="product() ? 'Edit product' : 'New product'"
@@ -35,14 +84,13 @@ export const MOVEMENT_LABEL: Record<MovementType, string> = {
           <span>Name</span>
           <input class="input" name="name" maxlength="42" [(ngModel)]="d.name" />
         </label>
-        <label class="field">
+        <div class="field">
           <span>Category</span>
-          <select class="input" name="category" [(ngModel)]="d.category">
-            @for (c of categories; track c) {
-              <option [ngValue]="c">{{ c }}</option>
-            }
-          </select>
-        </label>
+          <app-category-picker
+            [(categoryId)]="d.categoryId"
+            (addNew)="newCategory.set({ name: $event })"
+          />
+        </div>
         <label class="field">
           <span>Karat</span>
           <select class="input" name="karat" [(ngModel)]="d.karat">
@@ -115,21 +163,28 @@ export const MOVEMENT_LABEL: Record<MovementType, string> = {
         <button type="submit" form="product" class="btn primary">Save product</button>
       </div>
     </app-dialog>
+    @if (newCategory(); as c) {
+      <app-category-form
+        [startWith]="c.name"
+        (saved)="categoryAdded($event)"
+        (closed)="newCategory.set(null)"
+      />
+    }
   `,
 })
 export class ProductForm implements OnInit {
-  private readonly store = inject(PosStore);
+  protected readonly store = inject(PosStore);
   readonly product = input<Product | null>(null);
   readonly saved = output<Product>();
   readonly closed = output<void>();
-  protected readonly categories = CATEGORIES;
+  protected readonly newCategory = signal<{ name: string } | null>(null);
   protected readonly karats = KARATS;
   protected readonly error = signal('');
   protected d: Product = {
     id: '',
     code: '',
     name: '',
-    category: CATEGORIES[0],
+    categoryId: '',
     unit: 'g',
     karat: '22K',
     pricing: 'GOLD_RATE',
@@ -144,6 +199,11 @@ export class ProductForm implements OnInit {
   ngOnInit() {
     const existing = this.product();
     if (existing) this.d = { ...existing };
+  }
+
+  protected categoryAdded(category: Category) {
+    this.d.categoryId = category.id;
+    this.newCategory.set(null);
   }
 
   /** An existing product keeps its unit, because its stock is counted in it. */
@@ -220,8 +280,8 @@ type Tab = 'products' | 'receive' | 'ledger';
               />
               <select class="input" aria-label="Category" [(ngModel)]="category">
                 <option [ngValue]="null">All categories</option>
-                @for (c of categories; track c) {
-                  <option [ngValue]="c">{{ c }}</option>
+                @for (c of store.data().categories; track c.id) {
+                  <option [ngValue]="c.id">{{ c.name }}</option>
                 }
               </select>
               <label class="check">
@@ -251,7 +311,8 @@ type Tab = 'products' | 'receive' | 'ledger';
                           <app-karat [karat]="p.karat" />
                         }
                         <span class="sub">
-                          {{ p.category }}{{ p.active ? '' : ', not on sale' }}
+                          {{ store.categories().get(p.categoryId)?.name
+                          }}{{ p.active ? '' : ', not on sale' }}
                         </span>
                       </td>
                       <td>{{ priceText(p) }}</td>
@@ -497,7 +558,6 @@ export class InventoryPage {
     { id: 'receive', label: 'Receive stock' },
     { id: 'ledger', label: 'Stock history' },
   ];
-  protected readonly categories = CATEGORIES;
   protected readonly movement = MOVEMENT_LABEL;
   protected readonly movementTypes = Object.keys(MOVEMENT_LABEL) as MovementType[];
   protected readonly current = computed(
@@ -505,7 +565,7 @@ export class InventoryPage {
   );
 
   protected readonly query = signal('');
-  protected readonly category = signal<Category | null>(null);
+  protected readonly category = signal<string | null>(null);
   protected readonly lowOnly = signal(false);
   protected readonly editing = signal<{ product: Product | null } | null>(null);
   protected readonly adjusting = signal<Product | null>(null);
@@ -524,7 +584,7 @@ export class InventoryPage {
       .products.filter(
         (p) =>
           `${p.code} ${p.name}`.toLowerCase().includes(q) &&
-          (!this.category() || p.category === this.category()) &&
+          (!this.category() || p.categoryId === this.category()) &&
           (!this.lowOnly() || this.store.lowStock().includes(p)),
       );
   });

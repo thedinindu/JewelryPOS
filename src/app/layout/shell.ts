@@ -26,7 +26,7 @@ interface NavItem {
 }
 
 const COUNTER: NavItem[] = [
-  { path: '/today', label: 'Today', icon: 'home' },
+  { path: '/home', label: 'Home', icon: 'home' },
   { path: '/sale', label: 'New sale', icon: 'sale' },
   { path: '/new-job', label: 'New job order', icon: 'job' },
   { path: '/jobs', label: 'Jobs', icon: 'list' },
@@ -125,7 +125,7 @@ const OFFICE: NavItem[] = [
         <a
           class="backup"
           [class.late]="lateBackups().length"
-          [routerLink]="store.can('SETTINGS_EDIT') ? '/settings' : '/today'"
+          [routerLink]="store.can('SETTINGS_EDIT') ? '/settings' : '/home'"
           [queryParams]="store.can('SETTINGS_EDIT') ? { tab: 'backup' } : {}"
         >
           <app-icon name="backup" />

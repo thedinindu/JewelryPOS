@@ -121,7 +121,7 @@ export class Login {
   protected async signIn() {
     try {
       await this.store.login(this.userId(), this.pin());
-      this.router.navigate(['/today']);
+      this.router.navigate(['/home']);
     } catch (e) {
       this.pin.set('');
       this.error.set(errorText(e));
