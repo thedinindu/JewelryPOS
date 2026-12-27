@@ -1,0 +1,269 @@
+:host {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100dvh;
+}
+
+aside {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--night);
+  color: var(--night-text);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  color: #fff;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+.mark {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 2px solid var(--glow);
+  border-radius: 50%;
+  color: var(--glow);
+  font-size: 0.8rem;
+}
+.menu-btn {
+  display: none;
+  margin-left: auto;
+  padding: 8px;
+  border: 0;
+  background: none;
+  color: #fff;
+}
+nav {
+  flex: 1;
+  padding: 6px 10px;
+  overflow-y: auto;
+}
+nav a {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 42px;
+  margin-bottom: 2px;
+  padding: 0 11px;
+  border-radius: var(--radius);
+  color: inherit;
+  font-weight: 550;
+  text-decoration: none;
+}
+nav a:hover {
+  background: rgb(255 255 255 / 0.07);
+  color: #fff;
+}
+nav a.on {
+  background: var(--brand);
+  color: #fff;
+}
+nav b {
+  margin-left: auto;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: var(--glow);
+  color: #3d2a00;
+  font-size: 0.82rem;
+}
+hr {
+  margin: 10px 11px;
+  border: 0;
+  border-top: 1px solid rgb(255 255 255 / 0.14);
+}
+.who {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid rgb(255 255 255 / 0.14);
+  font-size: 0.88rem;
+}
+.who div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.who strong {
+  color: #fff;
+}
+.who button {
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--glow);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.who button:hover {
+  text-decoration: underline;
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-height: 54px;
+  padding: 0 26px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.bar form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 290px;
+  padding-left: 10px;
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--muted);
+}
+.bar form:focus-within {
+  outline: 3px solid #a5d3df;
+}
+.bar input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  outline: none;
+}
+.bar input::placeholder {
+  color: #5a6d75;
+}
+.rates {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-left: auto;
+  color: var(--ink);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.stale {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--warn-soft);
+  color: #6b4000;
+}
+.backup {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 0.88rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.backup.late {
+  color: var(--warn);
+  font-weight: 600;
+}
+main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.toasts {
+  position: fixed;
+  inset: auto 20px 20px auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: visible;
+}
+.toasts div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 420px;
+  padding: 10px 8px 10px 16px;
+  border-radius: 8px;
+  background: var(--night);
+  color: #fff;
+  font-weight: 550;
+  box-shadow: var(--shadow);
+}
+.toasts .bad {
+  background: var(--danger);
+}
+.toasts button {
+  display: grid;
+  padding: 6px;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+@media (max-width: 1240px) {
+  .bar {
+    gap: 14px;
+  }
+  .rates {
+    gap: 10px;
+  }
+  .backup:not(.late) {
+    display: none;
+  }
+}
+@media (max-width: 1080px) {
+  .backup {
+    display: none;
+  }
+}
+@media (max-width: 860px) {
+  :host {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .brand {
+    padding: 8px 14px;
+  }
+  .menu-btn {
+    display: grid;
+  }
+  nav,
+  .who {
+    display: none;
+  }
+  aside.open nav {
+    display: block;
+    max-height: 65dvh;
+  }
+  aside.open .who {
+    display: flex;
+  }
+  .bar {
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    padding: 8px 14px;
+  }
+  .bar form {
+    flex: 1 1 100%;
+  }
+  .rates {
+    margin: 0;
+    overflow-x: auto;
+  }
+}

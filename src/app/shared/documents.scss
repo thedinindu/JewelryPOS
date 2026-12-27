@@ -1,0 +1,231 @@
+.sheet {
+  width: 210mm;
+  height: 297mm;
+  background: #fff;
+  color: #000;
+  font-size: 9.5pt;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  break-after: page;
+}
+.sheet:last-child {
+  break-after: auto;
+}
+.sheet + .sheet {
+  margin-top: 6mm;
+}
+.half {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 148.5mm;
+  padding: 8mm 11mm 7mm;
+  overflow: hidden;
+}
+.half + .half {
+  border-top: 1px dashed #7a8a90;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  gap: 8mm;
+  padding-bottom: 2.5mm;
+  border-bottom: 0.5mm solid #000;
+}
+.shop {
+  font-size: 13pt;
+  line-height: 1.2;
+}
+.title {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+  strong {
+    font-size: 12pt;
+  }
+}
+.copy {
+  font-weight: 600;
+}
+
+.meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 6mm;
+  padding: 2.5mm 0;
+  > div {
+    display: flex;
+    flex-direction: column;
+  }
+  > div:last-child {
+    text-align: right;
+  }
+}
+.meta.job > div:not(:nth-child(2)) {
+  flex: none;
+}
+.name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.business {
+  max-width: 58mm;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.job-no {
+  font-size: 12pt;
+}
+.code {
+  align-items: flex-end;
+  app-barcode {
+    width: 62mm;
+    height: 8mm;
+  }
+}
+.status {
+  margin-top: 1mm;
+  font-size: 11pt;
+  letter-spacing: 0.04em;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  padding: 1.1mm 2mm;
+  border: 0.25mm solid #555;
+  text-align: left;
+  vertical-align: top;
+}
+th {
+  font-size: 8.5pt;
+  font-weight: 650;
+}
+.r {
+  text-align: right;
+  white-space: nowrap;
+}
+small {
+  display: block;
+  font-size: 8pt;
+}
+.w-no {
+  width: 8mm;
+}
+.w-k {
+  width: 13mm;
+}
+table.job {
+  table-layout: fixed;
+  .w-wt {
+    width: 27mm;
+  }
+  .w-sv {
+    width: 28mm;
+  }
+  .w-ct {
+    width: 30mm;
+  }
+  .w-pr {
+    width: 26mm;
+  }
+  td {
+    overflow-wrap: anywhere;
+  }
+}
+table.blank td {
+  height: 8.5mm;
+}
+.na {
+  font-size: 8pt;
+}
+
+.foot {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: 8mm;
+  padding-top: 2.5mm;
+  .grow {
+    flex: 1;
+    min-width: 0;
+  }
+  p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+}
+i {
+  display: block;
+  height: 6.6mm;
+  border-bottom: 0.25mm solid #888;
+}
+i:first-of-type {
+  height: 3.6mm;
+}
+dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-content: start;
+  gap: 0.6mm 0;
+  min-width: 62mm;
+  margin: 0;
+}
+dd {
+  margin: 0;
+  padding-left: 6mm;
+  text-align: right;
+}
+.total {
+  padding-block: 0.8mm;
+  border-top: 0.3mm solid #000;
+  border-bottom: 0.3mm solid #000;
+  font-size: 12pt;
+  font-weight: 700;
+}
+.box {
+  min-width: 30mm;
+}
+
+.sign {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 6mm;
+  margin-top: auto;
+  padding-top: 8mm;
+  font-size: 8.5pt;
+  span {
+    min-width: 45mm;
+    padding-top: 1mm;
+    border-top: 0.25mm solid #000;
+  }
+}
+
+.reprint {
+  position: absolute;
+  top: 8mm;
+  left: 50%;
+  padding: 0.6mm 3mm;
+  border: 0.5mm solid #000;
+  font-size: 11pt;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+}
+
+@media print {
+  .sheet + .sheet {
+    margin-top: 0;
+  }
+  .half + .half {
+    border-top-color: transparent;
+  }
+}
