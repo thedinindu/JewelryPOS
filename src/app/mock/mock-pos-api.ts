@@ -9,6 +9,8 @@ import {
   PayMethod,
   PosData,
   Product,
+  ReturnLine,
+  Sale,
   Service,
   Settings,
   User,
@@ -20,16 +22,40 @@ import { SEED_CATEGORIES, createSeed } from './seed';
 const DB_KEY = 'njss-prototype-v1';
 const SESSION_KEY = 'njss-prototype-user';
 
-/** Brings data saved in the browser before categories could be edited up to date. */
+/** Brings data saved in the browser by an earlier version of the prototype up to date. */
 export function upgrade(db: engine.MockDb): engine.MockDb {
-  if (db.categories) return db;
+  if (!db.categories) addCategories(db);
+  for (const sale of db.sales) {
+    sale.discountReason ??= '';
+    for (const line of sale.lines) {
+      const returned = line.returned as number | boolean;
+      if (typeof returned === 'boolean') line.returned = returned ? line.qty : 0;
+    }
+    for (const refund of sale.refunds as (Sale['refunds'][number] & { lineIds?: string[] })[]) {
+      if (!refund.lineIds) continue;
+      refund.lines = sale.lines
+        .filter((l) => refund.lineIds!.includes(l.id))
+        .map((l) => ({ lineId: l.id, qty: l.qty }));
+      delete refund.lineIds;
+    }
+  }
+  for (const job of db.jobs) {
+    job.discountReason ??= '';
+    job.priceApprovedBy ??= null;
+    job.priceReason ??= '';
+    job.refunds ??= [];
+    for (const service of job.items.flatMap((i) => i.services)) service.fixedPrice ??= null;
+  }
+  return db;
+}
+
+function addCategories(db: engine.MockDb) {
   db.categories = structuredClone(SEED_CATEGORIES);
   for (const product of db.products as (Product & { category?: string })[]) {
     const match = db.categories.find((c) => c.name === product.category);
     product.categoryId = (match ?? db.categories[0]).id;
     delete product.category;
   }
-  return db;
 }
 
 /** Stands in for the Go backend. Data lives in this browser's local storage. */
@@ -95,14 +121,16 @@ export class MockPosApi extends PosApi {
   createSale = (sale: NewSale) => this.change((db, ctx) => engine.createSale(db, ctx, sale));
   voidSale = (id: string, approval: Approval) =>
     this.change((db, ctx) => engine.voidSale(db, ctx, id, approval));
-  returnSale = (id: string, lineIds: string[], approval: Approval) =>
-    this.change((db, ctx) => engine.returnSale(db, ctx, id, lineIds, approval));
+  returnSale = (id: string, lines: ReturnLine[], approval: Approval) =>
+    this.change((db, ctx) => engine.returnSale(db, ctx, id, lines, approval));
 
   createJob = (job: NewJob) => this.change((db, ctx) => engine.createJob(db, ctx, job));
   completeJob = (id: string, completion: JobCompletion) =>
     this.change((db, ctx) => engine.completeJob(db, ctx, id, completion));
   cancelJob = (id: string, approval: Approval) =>
     this.change((db, ctx) => engine.cancelJob(db, ctx, id, approval));
+  refundJob = (id: string, amount: Cents, approval: Approval) =>
+    this.change((db, ctx) => engine.refundJob(db, ctx, id, amount, approval));
 
   saveCustomer = (customer: Customer) =>
     this.change((db, ctx) => engine.saveCustomer(db, ctx, customer));

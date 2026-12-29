@@ -31,7 +31,11 @@ export const MOVEMENT_LABEL: Record<MovementType, string> = {
   selector: 'app-category-form',
   imports: [Dialog, FormsModule],
   template: `
-    <app-dialog title="New category" width="420px" (closed)="closed.emit()">
+    <app-dialog
+      [title]="category() ? 'Rename category' : 'New category'"
+      width="420px"
+      (closed)="closed.emit()"
+    >
       <form id="category-form" class="form-grid" (ngSubmit)="save()">
         <label class="field full">
           <span>Category name</span>
@@ -50,14 +54,16 @@ export const MOVEMENT_LABEL: Record<MovementType, string> = {
 })
 export class CategoryForm {
   private readonly store = inject(PosStore);
+  /** The category to rename, or null to add one. */
+  readonly category = input<Category | null>(null);
   readonly startWith = input('');
   readonly saved = output<Category>();
   readonly closed = output<void>();
-  protected readonly name = linkedSignal(() => this.startWith());
+  protected readonly name = linkedSignal(() => this.category()?.name ?? this.startWith());
   protected readonly error = signal('');
 
   protected async save() {
-    const category = { id: '', name: this.name() };
+    const category = { id: this.category()?.id ?? '', name: this.name() };
     try {
       this.saved.emit(await this.store.run((api) => api.saveCategory(category)));
     } catch (e) {
@@ -88,7 +94,8 @@ export class CategoryForm {
           <span>Category</span>
           <app-category-picker
             [(categoryId)]="d.categoryId"
-            (addNew)="newCategory.set({ name: $event })"
+            (addNew)="categoryForm.set({ category: null, name: $event })"
+            (rename)="categoryForm.set({ category: $event, name: '' })"
           />
         </div>
         <label class="field">
@@ -163,11 +170,12 @@ export class CategoryForm {
         <button type="submit" form="product" class="btn primary">Save product</button>
       </div>
     </app-dialog>
-    @if (newCategory(); as c) {
+    @if (categoryForm(); as c) {
       <app-category-form
+        [category]="c.category"
         [startWith]="c.name"
-        (saved)="categoryAdded($event)"
-        (closed)="newCategory.set(null)"
+        (saved)="categorySaved($event)"
+        (closed)="categoryForm.set(null)"
       />
     }
   `,
@@ -177,7 +185,9 @@ export class ProductForm implements OnInit {
   readonly product = input<Product | null>(null);
   readonly saved = output<Product>();
   readonly closed = output<void>();
-  protected readonly newCategory = signal<{ name: string } | null>(null);
+  protected readonly categoryForm = signal<{ category: Category | null; name: string } | null>(
+    null,
+  );
   protected readonly karats = KARATS;
   protected readonly error = signal('');
   protected d: Product = {
@@ -201,9 +211,10 @@ export class ProductForm implements OnInit {
     if (existing) this.d = { ...existing };
   }
 
-  protected categoryAdded(category: Category) {
-    this.d.categoryId = category.id;
-    this.newCategory.set(null);
+  /** A new category is chosen straight away. Renaming one leaves the choice as it was. */
+  protected categorySaved(category: Category) {
+    if (!this.categoryForm()?.category) this.d.categoryId = category.id;
+    this.categoryForm.set(null);
   }
 
   /** An existing product keeps its unit, because its stock is counted in it. */

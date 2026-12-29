@@ -11,11 +11,12 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { sumBy } from '../core/calc';
+import { fmtMoney, refundText, refunded, sumBy } from '../core/calc';
 import { Cents, PAY_LABEL, Payment } from '../core/models';
 import { Approval } from '../core/pos-api';
 import { PosStore, errorText } from '../core/pos-store';
 import { UiService } from '../core/ui.service';
+import { Dialog } from '../shared/dialog';
 import { KaratMark } from '../shared/icon';
 import { GramsPipe, MoneyPipe, NumInput } from '../shared/numbers';
 import { PaymentDialog, Totals, TotalsPanel } from '../shared/payment';
@@ -26,6 +27,7 @@ interface Entry {
   serviceId: string;
   name: string;
   needsCertificate: boolean;
+  fixedPrice: Cents | null;
   price: Cents | null;
   certificateNo: string;
   testResult: string;
@@ -36,6 +38,7 @@ interface Entry {
   selector: 'app-job',
   imports: [
     DatePipe,
+    Dialog,
     FormsModule,
     GramsPipe,
     KaratMark,
@@ -60,6 +63,9 @@ interface Entry {
               >
                 {{ { OPEN: 'Open', COMPLETED: 'Completed', CANCELLED: 'Cancelled' }[j.status] }}
               </span>
+              @if (j.refunds.length) {
+                <span class="tag warn">{{ refundable() ? 'Part refunded' : 'Refunded' }}</span>
+              }
             </h1>
             <p>
               {{ store.customerName(j.customerId) }},
@@ -70,6 +76,9 @@ interface Entry {
           <div class="actions">
             @if (j.status === 'OPEN') {
               <button type="button" class="btn danger" (click)="cancel()">Cancel job</button>
+            }
+            @if (refundable()) {
+              <button type="button" class="btn danger" (click)="startRefund()">Refund</button>
             }
             <button type="button" class="btn" (click)="reprint()">
               Reprint {{ j.status === 'COMPLETED' ? 'invoice' : 'job order' }}
@@ -133,6 +142,12 @@ interface Entry {
                         [ngModel]="e.price"
                         (ngModelChange)="change(e.key, { price: $event })"
                       />
+                      @if (priceChanged(e)) {
+                        <small class="changed">
+                          The fixed price is Rs. {{ e.fixedPrice | money }}.
+                          {{ store.can('APPROVE') ? '' : 'An admin must approve this change.' }}
+                        </small>
+                      }
                     </div>
                   }
                 } @else {
@@ -145,6 +160,9 @@ interface Entry {
                             Certificate {{ s.certificateNo
                             }}{{ s.testResult ? ', ' + s.testResult : '' }}
                           </small>
+                        }
+                        @if (s.fixedPrice !== null && s.price !== s.fixedPrice) {
+                          <small class="muted">Fixed price {{ s.fixedPrice | money }}</small>
                         }
                       </span>
                       <span class="price">{{ s.price | money }}</span>
@@ -200,7 +218,15 @@ interface Entry {
                   <dt>Subtotal</dt>
                   <dd>{{ j.subtotal | money }}</dd>
                   @if (j.discount) {
-                    <dt>Discount</dt>
+                    <dt>
+                      Discount
+                      @if (j.discountApprovedBy) {
+                        <small>
+                          Approved by {{ store.userName(j.discountApprovedBy)
+                          }}{{ j.discountReason ? ': ' + j.discountReason : '' }}
+                        </small>
+                      }
+                    </dt>
                     <dd>-{{ j.discount | money }}</dd>
                   }
                   @if (j.rounding) {
@@ -213,7 +239,25 @@ interface Entry {
                     <dt>{{ payLabel[p.method] }}</dt>
                     <dd>{{ p.amount | money }}</dd>
                   }
+                  @for (r of j.refunds; track r.id) {
+                    <dt>
+                      Refunded {{ r.at | date: 'd MMM' }}: {{ r.reason }}
+                      <small>
+                        Approved by {{ store.userName(r.approvedBy) }}
+                        @if (r.credit) {
+                          ({{ r.credit | money }} taken off credit)
+                        }
+                      </small>
+                    </dt>
+                    <dd class="neg">-{{ r.cash + r.credit | money }}</dd>
+                  }
                 </dl>
+                @if (j.priceApprovedBy) {
+                  <p class="muted">
+                    Price change approved by {{ store.userName(j.priceApprovedBy) }}:
+                    {{ j.priceReason }}
+                  </p>
+                }
                 <p class="muted">
                   Completed {{ j.completed.at | date: 'd MMM y, h:mm a' }} by
                   {{ store.userName(j.completed.by) }}.
@@ -234,6 +278,41 @@ interface Entry {
           (paid)="complete($event)"
           (closed)="paying.set(false)"
         />
+      }
+      @if (refunding()) {
+        <app-dialog [title]="'Refund job ' + j.no" width="460px" (closed)="refunding.set(false)">
+          <form id="refund" class="stack" (ngSubmit)="refund()">
+            <p>
+              Up to <strong>Rs. {{ refundable() | money }}</strong> can be given back. If the price
+              was too high, enter only the difference.
+            </p>
+            <div class="field">
+              <label for="refund-amount">Amount to give back (Rs.)</label>
+              <div class="amount">
+                <input
+                  id="refund-amount"
+                  class="input num"
+                  name="amount"
+                  appNum="money"
+                  placeholder="0.00"
+                  [(ngModel)]="refundAmount"
+                />
+                <button type="button" class="btn" (click)="refundAmount.set(refundable())">
+                  Full amount
+                </button>
+              </div>
+            </div>
+            @if (error()) {
+              <p class="error" role="alert">{{ error() }}</p>
+            }
+          </form>
+          <div dialog-actions>
+            <button type="button" class="btn" (click)="refunding.set(false)">Go back</button>
+            <button type="submit" form="refund" class="btn primary" [disabled]="busy()">
+              Refund
+            </button>
+          </div>
+        </app-dialog>
       }
     } @else {
       <div class="page">
@@ -281,8 +360,21 @@ interface Entry {
     .service .input.price {
       width: 140px;
     }
+    .service .changed {
+      flex: 1 1 100%;
+      color: var(--warn);
+      text-align: right;
+    }
     small {
       display: block;
+    }
+    .stack {
+      display: grid;
+      gap: 16px;
+    }
+    .amount {
+      display: flex;
+      gap: 8px;
     }
     aside .body {
       display: grid;
@@ -315,6 +407,7 @@ export class JobPage {
             serviceId: s.serviceId,
             name: s.name,
             needsCertificate: service?.needsCertificate ?? false,
+            fixedPrice: service?.defaultPrice ?? null,
             price: service?.defaultPrice ?? null,
             certificateNo: '',
             testResult: '',
@@ -332,7 +425,13 @@ export class JobPage {
   protected readonly paying = signal(false);
   protected readonly busy = signal(false);
   protected readonly error = signal('');
-  private discountApproval: Approval | null = null;
+  private approval: Approval | null = null;
+  protected readonly refunding = signal(false);
+  protected readonly refundAmount = signal<Cents | null>(null);
+  protected readonly refundable = computed(() => {
+    const job = this.job();
+    return job?.completed ? job.total - refunded(job.refunds) : 0;
+  });
 
   constructor() {
     // The page is reused when moving from one job straight to another.
@@ -350,10 +449,22 @@ export class JobPage {
     this.entries.update((list) => list.map((e) => (e.key === key ? { ...e, ...change } : e)));
   }
 
+  protected priceChanged(entry: Entry) {
+    return entry.fixedPrice !== null && entry.price !== null && entry.price !== entry.fixedPrice;
+  }
+
   protected async pay() {
-    const approved = await this.totals.approve();
+    const changes = this.store.can('APPROVE')
+      ? []
+      : this.entries()
+          .filter((e) => this.priceChanged(e))
+          .map(
+            (e) =>
+              `${e.name} is Rs. ${fmtMoney(e.price!)} instead of the fixed price of Rs. ${fmtMoney(e.fixedPrice!)}.`,
+          );
+    const approved = await this.totals.approve(changes);
     if (!approved) return;
-    this.discountApproval = approved.approval;
+    this.approval = approved.approval;
     this.error.set('');
     this.paying.set(true);
   }
@@ -373,7 +484,8 @@ export class JobPage {
           })),
           notes: this.notes(),
           discount: this.totals.discount(),
-          discountApproval: this.discountApproval,
+          discountApproval: this.approval,
+          priceApproval: this.approval,
           payments,
         }),
       );
@@ -389,6 +501,43 @@ export class JobPage {
 
   protected reprint() {
     this.ui.print({ kind: 'JOB', job: this.job()!, reprint: true });
+  }
+
+  protected startRefund() {
+    this.refundAmount.set(null);
+    this.error.set('');
+    this.refunding.set(true);
+  }
+
+  protected async refund() {
+    const job = this.job()!;
+    const amount = this.refundAmount() ?? 0;
+    this.error.set('');
+    if (!amount || amount > this.refundable()) {
+      this.error.set(
+        amount
+          ? `Only Rs. ${fmtMoney(this.refundable())} can still be given back.`
+          : 'Enter the amount to give back.',
+      );
+      return;
+    }
+    const approval = await this.ui.requestApproval({
+      title: `Refund job ${job.no}`,
+      message: `Rs. ${fmtMoney(amount)} goes back to the customer. The job stays in the records as completed.`,
+      confirmLabel: 'Approve refund',
+      danger: true,
+    });
+    if (!approval) return;
+    this.busy.set(true);
+    try {
+      const saved = await this.store.run((api) => api.refundJob(job.id, amount, approval));
+      this.refunding.set(false);
+      this.ui.notify(`Refund saved. ${refundText(saved.refunds.at(-1)!)}`);
+    } catch (e) {
+      this.error.set(errorText(e));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   protected async cancel() {

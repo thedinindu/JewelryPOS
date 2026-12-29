@@ -310,13 +310,11 @@ export function createSeed(now = new Date()): MockDb {
     plan(date, () => {
       const lines = items.map(([code, qty]) => {
         const p = product(code);
-        return { productId: p.id, qty: p.unit === 'g' ? g(qty) : qty };
-      });
-      const subtotal = sumBy(lines, (l) => {
-        const p = db.products.find((x) => x.id === l.productId)!;
+        const base = p.unit === 'g' ? g(qty) : qty;
         const rate = p.karat ? rateFor(db.goldRates, p.karat, dayKey(date))!.rate : 0;
-        return priceLine(p, l.qty, rate).amount;
+        return { productId: p.id, qty: base, amount: priceLine(p, base, rate).amount };
       });
+      const subtotal = sumBy(lines, (l) => l.amount);
       const discount = Math.floor((subtotal * discountPct) / 100 / 100) * 100;
       const total = roundTotal(subtotal - discount, db.settings.roundTo);
       const first = pay.length > 1 ? Math.floor(total / 2 / 100_000) * 100_000 : total;
@@ -397,7 +395,14 @@ export function createSeed(now = new Date()): MockDb {
     ['CASH'],
     null,
     0,
-    (s) => returnSale(db, by(atTime(6, 17, 50)), s.id, [s.lines[1].id], approval('Wrong box size')),
+    ({ id, lines: [, boxes] }) =>
+      returnSale(
+        db,
+        by(atTime(6, 17, 50)),
+        id,
+        [{ lineId: boxes.id, qty: boxes.qty }],
+        approval('Wrong box size'),
+      ),
   );
   sell(atTime(3, 17, 5), [['CH-110', 18.2]], ['CASH'], null, 0, (s) =>
     voidSale(db, by(atTime(3, 17, 12)), s.id, approval('Wrong product entered')),
@@ -498,6 +503,7 @@ export function createSeed(now = new Date()): MockDb {
       completeJob(db, by(date), done.id, {
         services,
         notes,
+        priceApproval: null,
         discount: 0,
         discountApproval: null,
         payments: [{ method, amount: sumBy(services, (s) => s.price), reference: '' }],

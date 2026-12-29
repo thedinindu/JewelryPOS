@@ -1,6 +1,16 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { ageCredit, formatScaled, parseScaled, priceLine, refundFor, sumBy } from '../core/calc';
+import {
+  ageCredit,
+  dayKey,
+  formatScaled,
+  parseScaled,
+  priceLine,
+  refundFor,
+  sumBy,
+  takingsOn,
+} from '../core/calc';
 import { CreditEntry, Payment, Product } from '../core/models';
+import { JobCompletion } from '../core/pos-api';
 import * as engine from './engine';
 import { upgrade } from './mock-pos-api';
 import { createSeed } from './seed';
@@ -16,6 +26,12 @@ beforeEach(() => {
 });
 
 const product = (code: string) => db.products.find((p) => p.code === code)!;
+/** A bill line for a product with a fixed price. */
+const line = (code: string, qty: number) => ({
+  productId: product(code).id,
+  qty,
+  amount: qty * product(code).price,
+});
 const sellOne = (
   code: string,
   qty: number,
@@ -24,7 +40,7 @@ const sellOne = (
 ) =>
   engine.createSale(db, cashier, {
     customerId,
-    lines: [{ productId: product(code).id, qty }],
+    lines: [line(code, qty)],
     discount: 0,
     discountApproval: null,
     payments,
@@ -81,31 +97,59 @@ describe('bills', () => {
   it('needs an admin for a discount over the cashier limit', () => {
     const sale = {
       customerId: null,
-      lines: [{ productId: product('BX-701').id, qty: 10 }],
+      lines: [line('BX-701', 10)],
       discount: 100_000,
       discountApproval: null,
       payments: [cash(250_000)],
     };
     expect(() => engine.createSale(db, cashier, sale)).toThrow(/admin must approve/);
-    expect(
-      engine.createSale(db, cashier, { ...sale, discountApproval: approval }).discountApprovedBy,
-    ).toBe('u1');
+    expect(engine.createSale(db, cashier, { ...sale, discountApproval: approval })).toMatchObject({
+      discountApprovedBy: 'u1',
+      discountReason: 'Test',
+    });
   });
 
-  it('refunds exactly the bill total when items come back one at a time', () => {
+  it('refuses a price that changed after the cashier saw it', () => {
+    const stock = product('BX-701').stock;
+    const stale = { ...line('BX-701', 1), amount: 34_000 };
+    const sale = {
+      customerId: null,
+      lines: [stale],
+      discount: 0,
+      discountApproval: null,
+      payments: [cash(35_000)],
+    };
+    expect(() => engine.createSale(structuredClone(db), cashier, sale)).toThrow(/has changed/);
+    expect(product('BX-701').stock).toBe(stock);
+  });
+
+  it('takes back part of a line, and refunds exactly the bill total in the end', () => {
+    const stock = product('BX-701').stock;
     const sale = engine.createSale(db, cashier, {
       customerId: null,
-      lines: ['BX-701', 'BX-703', 'BX-704'].map((c) => ({ productId: product(c).id, qty: 1 })),
+      lines: [line('BX-701', 10), line('BX-703', 1)],
       discount: 1_000,
       discountApproval: null,
-      payments: [cash(137_000)],
+      payments: [cash(444_000)],
     });
-    for (const line of [...sale.lines]) {
-      expect(refundFor(sale, [line.id])).toBeGreaterThan(0);
-      engine.returnSale(db, cashier, sale.id, [line.id], approval);
-    }
+    const [boxes, bangleBox] = sale.lines;
+    const giveBack = (lineId: string, qty: number) =>
+      engine.returnSale(db, cashier, sale.id, [{ lineId, qty }], approval);
+
+    expect(refundFor(sale, [{ lineId: boxes.id, qty: 2 }])).toBe(69_842);
+    giveBack(boxes.id, 2);
+    expect(sale.status).toBe('PART_RETURNED');
+    expect(product('BX-701').stock).toBe(stock - 8);
+    expect(() => giveBack(boxes.id, 9)).toThrow(/Only 8 pcs/);
+    expect(() => giveBack(boxes.id, 0)).toThrow(/how much/);
+
+    giveBack(boxes.id, 7);
+    giveBack(bangleBox.id, 1);
+    giveBack(boxes.id, 1);
     expect(sale.status).toBe('RETURNED');
+    expect(product('BX-701').stock).toBe(stock);
     expect(sumBy(sale.refunds, (r) => r.cash)).toBe(sale.total);
+    expect(() => giveBack(boxes.id, 1)).toThrow(/already been returned/);
   });
 
   it('puts stock and credit back when a credit bill is voided', () => {
@@ -121,6 +165,21 @@ describe('bills', () => {
     engine.voidSale(db, cashier, sale.id, approval);
     expect(owed()).toBe(before);
     expect(product('BX-701').stock).toBe(stock);
+  });
+
+  it('counts a void on the day it is made and leaves the day of the sale alone', () => {
+    const today = dayKey(NOW);
+    const tomorrow = new Date(NOW.getTime() + 86_400_000);
+    const card: Payment = { method: 'CARD', amount: 20_000, reference: '' };
+    const sale = sellOne('BX-701', 1, [card, cash(15_000)]);
+    const before = takingsOn(db, today);
+    engine.voidSale(db, { ...cashier, at: tomorrow }, sale.id, approval);
+    expect(takingsOn(db, today)).toEqual(before);
+    expect(takingsOn(db, dayKey(tomorrow))).toMatchObject({
+      refunds: { CASH: 15_000, CARD: 20_000, BANK: 0, CREDIT: 0 },
+      reversed: 35_000,
+      received: -35_000,
+    });
   });
 });
 
@@ -147,6 +206,7 @@ describe('jobs', () => {
         testResult: '',
       })),
       notes: '',
+      priceApproval: null,
       discount: 0,
       discountApproval: null,
       payments: [cash(300_000)],
@@ -156,6 +216,57 @@ describe('jobs', () => {
     );
     expect(engine.completeJob(db, cashier, job.id, priced(['s1', 's2'])).status).toBe('COMPLETED');
     expect(() => engine.completeJob(db, cashier, job.id, priced(['s1', 's2']))).toThrow(/closed/);
+  });
+
+  const testedRing = (price: number, payments: Payment[]) => {
+    const job = engine.createJob(db, cashier, {
+      customerId: 'c1',
+      items: [
+        { description: 'Ring', weight: 4_000, karat: '22K', instructions: '', serviceIds: ['s1'] },
+      ],
+    });
+    const completion: JobCompletion = {
+      services: [
+        {
+          itemId: job.items[0].id,
+          serviceId: 's1',
+          price,
+          certificateNo: '',
+          testResult: '',
+        },
+      ],
+      notes: '',
+      priceApproval: null,
+      discount: 0,
+      discountApproval: null,
+      payments,
+    };
+    return { job, completion };
+  };
+
+  it('needs an admin when a cashier changes a fixed price', () => {
+    const { job, completion } = testedRing(100_000, [cash(100_000)]);
+    expect(() => engine.completeJob(db, cashier, job.id, completion)).toThrow(/admin must approve/);
+    engine.completeJob(db, cashier, job.id, { ...completion, priceApproval: approval });
+    expect(job).toMatchObject({ priceApprovedBy: 'u1', priceReason: 'Test' });
+    expect(job.items[0].services[0]).toMatchObject({ price: 100_000, fixedPrice: 150_000 });
+  });
+
+  it('refunds a completed job, credit first, and never more than it was charged', () => {
+    const { job, completion } = testedRing(150_000, [
+      cash(50_000),
+      { method: 'CREDIT', amount: 100_000, reference: '' },
+    ]);
+    expect(() => engine.refundJob(db, cashier, job.id, 1, approval)).toThrow(/not completed/);
+    engine.completeJob(db, cashier, job.id, completion);
+    engine.refundJob(db, cashier, job.id, 120_000, approval);
+    expect(job.refunds[0]).toMatchObject({ credit: 100_000, cash: 20_000, approvedBy: 'u1' });
+    expect(() => engine.refundJob(db, cashier, job.id, 30_001, approval)).toThrow(
+      /Only Rs. 300.00/,
+    );
+    engine.refundJob(db, cashier, job.id, 30_000, approval);
+    expect(job.status).toBe('COMPLETED');
+    expect(takingsOn(db, dayKey(NOW)).refunds).toMatchObject({ CASH: 50_000, CREDIT: 100_000 });
   });
 });
 
@@ -174,13 +285,29 @@ describe('categories', () => {
     expect(() => engine.saveCategory(db, cashier, { id: '', name: 'X' })).toThrow(/permission/);
   });
 
-  it('keeps data saved before categories could be edited', () => {
+  it('keeps data saved by an earlier version of the prototype', () => {
     const { categories, ...old } = structuredClone(db);
     const products = old.products.map(({ categoryId, ...p }) => ({
       ...p,
       category: categories.find((c) => c.id === categoryId)!.name,
     }));
-    const saved = { ...old, products } as unknown as engine.MockDb;
+    const sales = old.sales.map(({ discountReason, ...s }) => ({
+      ...s,
+      lines: s.lines.map((l) => ({ ...l, returned: l.returned > 0 })),
+      refunds: s.refunds.map(({ lines, ...r }) => ({ ...r, lineIds: lines.map((l) => l.lineId) })),
+    }));
+    const jobs = old.jobs.map(
+      ({ discountReason, priceApprovedBy, priceReason, refunds, ...j }) => ({
+        ...j,
+        items: j.items.map((i) => ({
+          ...i,
+          services: i.services.map(({ fixedPrice, ...s }) => s),
+        })),
+      }),
+    );
+    // Fixed prices were not kept before, so there is nothing to bring back.
+    for (const s of db.jobs.flatMap((j) => j.items.flatMap((i) => i.services))) s.fixedPrice = null;
+    const saved = { ...old, products, sales, jobs } as unknown as engine.MockDb;
     expect(upgrade(saved)).toEqual(db);
   });
 });

@@ -10,6 +10,7 @@ import {
   Payment,
   PosData,
   Product,
+  ReturnLine,
   Sale,
   Service,
   Settings,
@@ -24,7 +25,8 @@ export interface Approval {
 
 export interface NewSale {
   customerId: string | null;
-  lines: { productId: string; qty: number }[];
+  /** `amount` is the price the cashier saw. The sale is refused if it is no longer right. */
+  lines: { productId: string; qty: number; amount: Cents }[];
   discount: Cents;
   discountApproval: Approval | null;
   payments: Payment[];
@@ -52,6 +54,8 @@ export interface JobCompletion {
     testResult: string;
   }[];
   notes: string;
+  /** Needed when a cashier charges something other than a service's fixed price. */
+  priceApproval: Approval | null;
   discount: Cents;
   discountApproval: Approval | null;
   payments: Payment[];
@@ -80,11 +84,13 @@ export abstract class PosApi {
 
   abstract createSale(sale: NewSale): Promise<Sale>;
   abstract voidSale(saleId: string, approval: Approval): Promise<Sale>;
-  abstract returnSale(saleId: string, lineIds: string[], approval: Approval): Promise<Sale>;
+  abstract returnSale(saleId: string, lines: ReturnLine[], approval: Approval): Promise<Sale>;
 
   abstract createJob(job: NewJob): Promise<Job>;
   abstract completeJob(jobId: string, completion: JobCompletion): Promise<Job>;
   abstract cancelJob(jobId: string, approval: Approval): Promise<Job>;
+  /** Gives back all or part of what a completed job was charged. */
+  abstract refundJob(jobId: string, amount: Cents, approval: Approval): Promise<Job>;
 
   abstract saveCustomer(customer: Customer): Promise<Customer>;
   abstract receiveCredit(

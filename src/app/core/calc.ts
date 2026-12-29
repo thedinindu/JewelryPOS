@@ -4,8 +4,12 @@ import {
   CreditEntry,
   GoldRate,
   Karat,
+  PayMethod,
   Payment,
+  PosData,
   Product,
+  Refund,
+  ReturnLine,
   Sale,
   Unit,
 } from './models';
@@ -83,16 +87,82 @@ export function creditPart(payments: Payment[]): Cents {
   );
 }
 
-/** What returning these lines gives back, sharing the bill's discount fairly between lines. */
-export function refundFor(sale: Sale, lineIds: string[]): Cents {
-  const already = sumBy(sale.refunds, (r) => r.cash + r.credit);
-  const remaining = sale.lines.filter((l) => !l.returned && !lineIds.includes(l.id));
-  if (!remaining.length) return sale.total - already;
-  const gross = sumBy(
-    sale.lines.filter((l) => lineIds.includes(l.id)),
-    (l) => l.amount,
+export const refunded = (refunds: Refund[]): Cents => sumBy(refunds, (r) => r.cash + r.credit);
+
+/** `value` x `part` / `whole`, rounded down. The product can be too big for a plain number. */
+function share(value: number, part: number, whole: number): number {
+  return whole ? Number((BigInt(value) * BigInt(part)) / BigInt(whole)) : 0;
+}
+
+/**
+ * What returning these quantities gives back, sharing the bill's discount fairly between lines.
+ * It is worked out from everything returned so far, so small returns always add up to the total.
+ */
+export function refundFor(sale: Sale, lines: ReturnLine[]): Cents {
+  const already = refunded(sale.refunds);
+  const back = sale.lines.map((l) => ({
+    ...l,
+    returned: l.returned + sumBy(lines, (r) => (r.lineId === l.id ? r.qty : 0)),
+  }));
+  if (back.every((l) => l.returned === l.qty)) return sale.total - already;
+  const gross = sumBy(back, (l) => share(l.amount, l.returned, l.qty));
+  return Math.max(share(gross, sale.total, sale.subtotal) - already, 0);
+}
+
+/**
+ * Money taken on one day, split by payment method, less what was given back that day.
+ * A bill counts on the day it was made even if it is voided later, so past days never change.
+ */
+export function takingsOn({ sales, jobs, credit }: PosData, day: string) {
+  const blank = (): Record<PayMethod, Cents> => ({ CASH: 0, CARD: 0, BANK: 0, CREDIT: 0 });
+  const on = (at: string | undefined) => !!at && dayKey(at) === day;
+  const out = {
+    sales: blank(),
+    jobs: blank(),
+    settlements: blank(),
+    refunds: blank(),
+    saleCount: 0,
+    jobCount: 0,
+    saleTotal: 0,
+    jobTotal: 0,
+    /** Total value of the voids, returns and job refunds made on this day. */
+    reversed: 0,
+  };
+  const giveBack = (refunds: Refund[]) => {
+    for (const r of refunds.filter((r) => on(r.at))) {
+      out.refunds.CASH += r.cash;
+      out.refunds.CREDIT += r.credit;
+      out.reversed += r.cash + r.credit;
+    }
+  };
+  for (const s of sales) {
+    if (on(s.at)) {
+      out.saleCount++;
+      out.saleTotal += s.total;
+      for (const p of s.payments) out.sales[p.method] += p.amount;
+    }
+    if (on(s.voided?.at)) {
+      out.reversed += s.total;
+      for (const p of s.payments) out.refunds[p.method] += p.amount;
+    }
+    giveBack(s.refunds);
+  }
+  for (const j of jobs) {
+    if (on(j.completed?.at)) {
+      out.jobCount++;
+      out.jobTotal += j.total;
+      for (const p of j.payments) out.jobs[p.method] += p.amount;
+    }
+    giveBack(j.refunds);
+  }
+  for (const e of credit) {
+    if (e.type === 'PAYMENT' && e.method && on(e.at)) out.settlements[e.method] -= e.amount;
+  }
+  const received = sumBy(
+    ['CASH', 'CARD', 'BANK'] as const,
+    (m) => out.sales[m] + out.jobs[m] + out.settlements[m] - out.refunds[m],
   );
-  return sale.subtotal ? Math.floor((gross * sale.total) / sale.subtotal) : 0;
+  return { ...out, received };
 }
 
 export interface Aging {
@@ -148,6 +218,14 @@ export function formatScaled(value: number, decimals: number, minDecimals = deci
 }
 
 export const fmtMoney = (c: Cents) => formatScaled(c, 2);
+/** Tells the cashier what to do about a refund that was just saved. */
+export const refundText = ({ cash, credit }: Refund) =>
+  [
+    cash && `Give Rs. ${fmtMoney(cash)} back.`,
+    credit && `Rs. ${fmtMoney(credit)} taken off the customer’s credit.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
 export const fmtGrams = (mg: number) => formatScaled(mg, 3);
 export const fmtPercent = (bp: BasisPoints) => `${formatScaled(bp, 2, 0)}%`;
 export const fmtQty = (qty: number, unit: Unit) =>

@@ -39,13 +39,27 @@ export class Totals {
     this.percent.set(false);
   }
 
-  /** Gets admin approval when the discount needs it. Resolves to false when it is refused. */
-  async approve(): Promise<{ approval: Approval | null } | false> {
-    if (!this.overLimit()) return { approval: null };
+  /**
+   * Gets one admin approval for everything that needs it: the discount, and any `priceChanges`
+   * described by the caller. Resolves to false when it is refused.
+   */
+  async approve(priceChanges: string[] = []): Promise<{ approval: Approval | null } | false> {
+    const messages = [...priceChanges];
+    if (this.overLimit()) {
+      messages.push(
+        `A discount of Rs. ${fmtMoney(this.discount())} is over the cashier limit of ${this.limitText()}.`,
+      );
+    }
+    if (!messages.length) return { approval: null };
+    const what = !priceChanges.length
+      ? 'discount'
+      : this.overLimit()
+        ? 'price and discount'
+        : 'price change';
     const approval = await this.ui.requestApproval({
-      title: 'Approve discount',
-      message: `A discount of Rs. ${fmtMoney(this.discount())} is over the cashier limit of ${this.limitText()}.`,
-      confirmLabel: 'Approve discount',
+      title: `Approve ${what}`,
+      message: messages.join(' '),
+      confirmLabel: `Approve ${what}`,
       danger: false,
     });
     return approval ? { approval } : false;

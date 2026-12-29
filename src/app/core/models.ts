@@ -129,7 +129,8 @@ export interface SaleLine {
   rate: Cents;
   making: Cents;
   amount: Cents;
-  returned: boolean;
+  /** How much of `qty` has come back so far. */
+  returned: number;
 }
 
 export type SaleStatus = 'COMPLETED' | 'PART_RETURNED' | 'RETURNED' | 'VOID';
@@ -139,9 +140,16 @@ export interface Refund {
   by: string;
   approvedBy: string;
   reason: string;
-  lineIds: string[];
   cash: Cents;
   credit: Cents;
+}
+export interface ReturnLine {
+  lineId: string;
+  /** In the line's base unit. */
+  qty: number;
+}
+export interface SaleReturn extends Refund {
+  lines: ReturnLine[];
 }
 
 export interface Sale {
@@ -154,19 +162,20 @@ export interface Sale {
   subtotal: Cents;
   discount: Cents;
   discountApprovedBy: string | null;
+  discountReason: string;
   rounding: Cents;
   total: Cents;
   payments: Payment[];
   change: Cents;
   status: SaleStatus;
   voided: { at: string; by: string; approvedBy: string; reason: string } | null;
-  refunds: Refund[];
+  refunds: SaleReturn[];
 }
 
 export interface Service {
   id: string;
   name: string;
-  /** Filled in automatically when a job is completed; null means priced per job. */
+  /** The fixed price. Changing it on a job needs an admin. Null means priced per job. */
   defaultPrice: Cents | null;
   needsCertificate: boolean;
   active: boolean;
@@ -176,6 +185,8 @@ export interface JobService {
   serviceId: string;
   name: string;
   price: Cents | null;
+  /** The service's fixed price when the job was completed, kept to show any change from it. */
+  fixedPrice: Cents | null;
   certificateNo: string;
   testResult: string;
 }
@@ -202,12 +213,17 @@ export interface Job {
   subtotal: Cents;
   discount: Cents;
   discountApprovedBy: string | null;
+  discountReason: string;
+  /** Who let a cashier charge something other than a fixed price, and why. */
+  priceApprovedBy: string | null;
+  priceReason: string;
   rounding: Cents;
   total: Cents;
   payments: Payment[];
   change: Cents;
   completed: { at: string; by: string } | null;
   cancelled: { at: string; by: string; approvedBy: string; reason: string } | null;
+  refunds: Refund[];
 }
 
 export type CreditEntryType = 'OPENING' | 'BILL' | 'JOB' | 'PAYMENT' | 'REVERSAL';

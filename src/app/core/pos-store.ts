@@ -1,5 +1,5 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { dayKey, priceLine, rateFor, sumBy } from './calc';
+import { dayKey, priceLine, rateFor, takingsOn } from './calc';
 import {
   BACKUP_TARGETS,
   Cents,
@@ -83,11 +83,15 @@ export class PosStore {
   /** Makes a change through the API, then refreshes what the screens show. */
   async run<T>(operation: (api: PosApi) => Promise<T>): Promise<T> {
     const result = await operation(this.api);
+    await this.refresh();
+    return result;
+  }
+
+  async refresh() {
     this.state.set(await this.api.load());
     this.now.set(new Date());
     const user = this.user();
     if (user) this.user.set(this.users().get(user.id) ?? user);
-    return result;
   }
 
   async login(userId: string, pin: string) {
@@ -133,47 +137,8 @@ export class PosStore {
     return (id && this.customers().get(id)?.name) || 'Walk-in customer';
   }
 
-  /** Money taken on one day, split by payment method, less refunds. */
   takings(day: string) {
-    const { sales, jobs, credit } = this.data();
-    const blank = () => ({ CASH: 0, CARD: 0, BANK: 0, CREDIT: 0 });
-    const out = {
-      sales: blank(),
-      jobs: blank(),
-      settlements: blank(),
-      refunds: blank(),
-      saleCount: 0,
-      jobCount: 0,
-      saleTotal: 0,
-      jobTotal: 0,
-    };
-    for (const s of sales) {
-      if (s.status !== 'VOID' && dayKey(s.at) === day) {
-        out.saleCount++;
-        out.saleTotal += s.total;
-        for (const p of s.payments) out.sales[p.method] += p.amount;
-      }
-      for (const r of s.refunds) {
-        if (dayKey(r.at) !== day) continue;
-        out.refunds.CASH += r.cash;
-        out.refunds.CREDIT += r.credit;
-      }
-    }
-    for (const j of jobs) {
-      if (!j.completed || dayKey(j.completed.at) !== day) continue;
-      out.jobCount++;
-      out.jobTotal += j.total;
-      for (const p of j.payments) out.jobs[p.method] += p.amount;
-    }
-    for (const e of credit) {
-      if (e.type === 'PAYMENT' && e.method && dayKey(e.at) === day) {
-        out.settlements[e.method] -= e.amount;
-      }
-    }
-    const received = (['CASH', 'CARD', 'BANK'] as const).map(
-      (m) => out.sales[m] + out.jobs[m] + out.settlements[m] - out.refunds[m],
-    );
-    return { ...out, received: sumBy(received, (v) => v) };
+    return takingsOn(this.data(), day);
   }
 }
 

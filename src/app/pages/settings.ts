@@ -313,11 +313,11 @@ type Tab = (typeof TABS)[number]['id'];
             <input class="input" name="name" maxlength="24" [(ngModel)]="s.name" />
           </label>
           <label class="field">
-            <span>Usual price (Rs.)</span>
+            <span>Fixed price (Rs.)</span>
             <input class="input num" name="price" appNum="money" [(ngModel)]="s.defaultPrice" />
             <small>
-              Filled in when the job is completed, and can be changed. Leave empty to enter it each
-              time.
+              Filled in when the job is completed. A cashier needs an admin to change it. Leave
+              empty to enter the price each time.
             </small>
           </label>
           <label class="check">

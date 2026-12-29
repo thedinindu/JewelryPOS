@@ -14,7 +14,7 @@ const ENTRY: Record<CreditEntryType, string> = {
   BILL: 'Bill',
   JOB: 'Job',
   PAYMENT: 'Payment received',
-  REVERSAL: 'Return or void',
+  REVERSAL: 'Return, void or refund',
 };
 
 @Component({

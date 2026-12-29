@@ -11,7 +11,7 @@ import {
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { fmtMoney, fmtPercent, sumBy } from '../core/calc';
-import { Payment, Product } from '../core/models';
+import { Cents, Payment, Product } from '../core/models';
 import { Approval } from '../core/pos-api';
 import { PosStore, errorText } from '../core/pos-store';
 import { UiService } from '../core/ui.service';
@@ -24,6 +24,8 @@ interface DraftLine {
   key: number;
   productId: string;
   qty: number;
+  /** The price the cashier last saw and accepted. */
+  quoted: Cents;
 }
 
 /** The unfinished bill. It outlives the page so looking something up does not lose it. */
@@ -35,10 +37,23 @@ export class SaleDraft {
   readonly priced = computed(() =>
     this.lines().map((line) => {
       const product = this.store.products().get(line.productId)!;
-      return { ...line, product, price: this.store.price(product, line.qty) };
+      const price = this.store.price(product, line.qty);
+      return { ...line, product, price, changed: price.amount !== line.quoted };
     }),
   );
+  readonly pricesChanged = computed(() => this.priced().some((l) => l.changed));
   readonly totals = new Totals(computed(() => sumBy(this.priced(), (l) => l.price.amount)));
+
+  acceptPrices() {
+    this.lines.set(
+      this.priced().map(({ key, productId, qty, price }) => ({
+        key,
+        productId,
+        qty,
+        quoted: price.amount,
+      })),
+    );
+  }
 
   clear() {
     this.lines.set([]);
@@ -217,6 +232,9 @@ export class SaleDraft {
                   + {{ l.price.making | money }} making
                 }
               </small>
+              @if (l.changed) {
+                <small class="was">Was {{ l.quoted | money }}</small>
+              }
             </div>
             <b>{{ l.price.amount | money }}</b>
             <button
@@ -232,6 +250,14 @@ export class SaleDraft {
           <li class="empty">Nothing on the bill yet.</li>
         }
       </ul>
+      @if (draft.pricesChanged()) {
+        <div class="notice" role="alert">
+          <span>Prices have changed since these items were added. Tell the customer first.</span>
+          <button type="button" class="btn small" (click)="draft.acceptPrices()">
+            Use the new prices
+          </button>
+        </div>
+      }
       <footer>
         <app-totals [totals]="draft.totals" />
         <button type="button" class="btn primary large wide" [disabled]="!canPay()" (click)="pay()">
@@ -295,7 +321,8 @@ export class SalePage {
     return !!product && !!qty && qty <= this.available(product);
   });
   protected readonly canPay = computed(
-    () => this.draft.lines().length > 0 && !this.draft.totals.tooMuch(),
+    () =>
+      this.draft.lines().length > 0 && !this.draft.totals.tooMuch() && !this.draft.pricesChanged(),
   );
 
   constructor() {
@@ -343,7 +370,12 @@ export class SalePage {
     if (!product || !qty || !this.canAdd()) return;
     this.draft.lines.update((lines) => [
       ...lines,
-      { key: (lines.at(-1)?.key ?? 0) + 1, productId: product.id, qty },
+      {
+        key: (lines.at(-1)?.key ?? 0) + 1,
+        productId: product.id,
+        qty,
+        quoted: this.store.price(product, qty).amount,
+      },
     ]);
     this.query.set('');
     this.active.set(0);
@@ -396,7 +428,9 @@ export class SalePage {
       const sale = await this.store.run((api) =>
         api.createSale({
           customerId: this.draft.customerId(),
-          lines: this.draft.lines().map(({ productId, qty }) => ({ productId, qty })),
+          lines: this.draft
+            .lines()
+            .map(({ productId, qty, quoted }) => ({ productId, qty, amount: quoted })),
           discount: this.draft.totals.discount(),
           discountApproval: this.discountApproval,
           payments,
@@ -408,6 +442,8 @@ export class SalePage {
       this.ui.notify(`Bill ${sale.no} saved.`);
     } catch (e) {
       this.error.set(errorText(e));
+      // Another computer may have changed a price or sold the stock, so show what is true now.
+      await this.store.refresh().catch(() => {});
     } finally {
       this.busy.set(false);
     }

@@ -1,6 +1,6 @@
 import { Component, computed, inject, input, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
-import { creditPart, sumBy } from '../core/calc';
+import { creditPart, refunded, sumBy } from '../core/calc';
 import { Job, JobItem, PAY_LABEL, SaleLine } from '../core/models';
 import { PosStore } from '../core/pos-store';
 import { PrintDoc, UiService } from '../core/ui.service';
@@ -292,6 +292,12 @@ function paginate<T>(rows: T[], height: (row: T) => number, space: number, foote
                       <b>Notes</b>
                       @if (d.job.completed) {
                         <p>{{ d.job.notes || 'None' }}</p>
+                        @for (r of d.job.refunds; track r.id) {
+                          <p>
+                            Refunded {{ r.at | date: 'd MMM y' }}: Rs.
+                            {{ r.cash + r.credit | money }}
+                          </p>
+                        }
                       } @else {
                         <i></i><i></i><i></i><i></i>
                       }
@@ -387,6 +393,7 @@ export class PrintSheet {
     if (d?.kind !== 'JOB') return '';
     if (d.job.status === 'CANCELLED') return 'CANCELLED';
     if (!d.job.completed) return 'UNPAID';
+    if (d.job.refunds.length && refunded(d.job.refunds) === d.job.total) return 'REFUNDED';
     const credit = creditPart(d.job.payments);
     if (!credit) return 'PAID';
     return credit === sumBy(d.job.payments, (p) => p.amount) ? 'ON CREDIT' : 'PART PAID';
@@ -403,11 +410,12 @@ export class PrintSheet {
       (rounding ? 1 : 0) +
       (change ? 1 : 0);
     const totals = 10 + amounts * 5;
+    const refunds = 5 * (d.kind === 'SALE' ? d.sale : d.job).refunds.length;
 
     if (d.kind === 'SALE') {
       const rows = d.sale.lines.map<SaleRow>((line, i) => ({ no: i + 1, line }));
       const height = (r: SaleRow) => CELL_PADDING_MM + LINE_MM * lineCount(r.line.name, 36);
-      return paginate(rows, height, SALE_SPACE_MM, totals);
+      return paginate(rows, height, SALE_SPACE_MM, Math.max(totals, 10 + refunds));
     }
     const height = (r: JobRow) => {
       const item =
@@ -417,7 +425,7 @@ export class PrintSheet {
       const content = CELL_PADDING_MM + Math.max(item, certificate, LINE_MM);
       return d.job.completed ? content : Math.max(content, 8.5);
     };
-    return paginate(this.rowsOf(d.job), height, JOB_SPACE_MM, Math.max(totals, 32));
+    return paginate(this.rowsOf(d.job), height, JOB_SPACE_MM, Math.max(totals, 32 + refunds));
   });
   protected saleRows = (page: unknown[]) => page as SaleRow[];
   protected jobRows = (page: unknown[]) => page as JobRow[];

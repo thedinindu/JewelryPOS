@@ -2,13 +2,13 @@ import { DatePipe } from '@angular/common';
 import { Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { daysBetween, fmtMoney, refundFor } from '../core/calc';
-import { PAY_LABEL, Sale, SaleStatus } from '../core/models';
+import { creditPart, daysBetween, fmtMoney, fmtQty, refundFor, refundText } from '../core/calc';
+import { PAY_LABEL, ReturnLine, Sale, SaleLine, SaleStatus } from '../core/models';
 import { PosStore, errorText } from '../core/pos-store';
 import { UiService } from '../core/ui.service';
 import { Dialog } from '../shared/dialog';
 import { KaratMark } from '../shared/icon';
-import { MoneyPipe, QtyPipe } from '../shared/numbers';
+import { MoneyPipe, NumInput, QtyPipe } from '../shared/numbers';
 
 export const SALE_STATUS: Record<SaleStatus, string> = {
   COMPLETED: 'Paid',
@@ -19,7 +19,7 @@ export const SALE_STATUS: Record<SaleStatus, string> = {
 
 @Component({
   selector: 'app-bills',
-  imports: [DatePipe, Dialog, FormsModule, KaratMark, MoneyPipe, QtyPipe, RouterLink],
+  imports: [DatePipe, Dialog, FormsModule, KaratMark, MoneyPipe, NumInput, QtyPipe, RouterLink],
   template: `
     <div class="page">
       <div class="page-head">
@@ -117,21 +117,24 @@ export const SALE_STATUS: Record<SaleStatus, string> = {
                 }
                 <th>Item</th>
                 <th class="num">Weight / qty</th>
+                @if (returning()) {
+                  <th class="num">Coming back</th>
+                }
                 <th class="num">Rate</th>
                 <th class="num">Amount</th>
               </tr>
             </thead>
             <tbody>
               @for (l of s.lines; track l.id) {
-                <tr [class.off]="l.returned">
+                <tr [class.off]="!left(l)">
                   @if (returning()) {
                     <td>
                       <input
                         type="checkbox"
                         [attr.aria-label]="'Return ' + l.name"
-                        [disabled]="l.returned"
-                        [checked]="chosen().includes(l.id)"
-                        (change)="toggle(l.id)"
+                        [disabled]="!left(l)"
+                        [checked]="chosen().has(l.id)"
+                        (change)="toggle(l)"
                       />
                     </td>
                   }
@@ -141,10 +144,26 @@ export const SALE_STATUS: Record<SaleStatus, string> = {
                       <app-karat [karat]="l.karat" />
                     }
                     @if (l.returned) {
-                      <span class="tag warn">Returned</span>
+                      <span class="tag warn">
+                        {{ left(l) ? (l.returned | qty: l.unit) + ' returned' : 'Returned' }}
+                      </span>
                     }
                   </td>
                   <td class="num">{{ l.qty | qty: l.unit }}</td>
+                  @if (returning()) {
+                    <td class="num">
+                      @if (chosen().has(l.id)) {
+                        <input
+                          class="input num back"
+                          [appNum]="l.unit === 'g' ? 'grams' : 'count'"
+                          [attr.aria-label]="'How much of ' + l.name + ' is coming back'"
+                          [ngModel]="chosen().get(l.id)"
+                          (ngModelChange)="setBack(l.id, $event)"
+                        />
+                        <span class="sub">of {{ left(l) | qty: l.unit }}</span>
+                      }
+                    </td>
+                  }
                   <td class="num">
                     {{ l.rate | money }}
                     @if (l.making) {
@@ -162,7 +181,8 @@ export const SALE_STATUS: Record<SaleStatus, string> = {
             <dt>
               Discount
               @if (s.discountApprovedBy) {
-                (approved by {{ store.userName(s.discountApprovedBy) }})
+                (approved by {{ store.userName(s.discountApprovedBy)
+                }}{{ s.discountReason ? ': ' + s.discountReason : '' }})
               }
             </dt>
             <dd>-{{ s.discount | money }}</dd>
@@ -190,15 +210,13 @@ export const SALE_STATUS: Record<SaleStatus, string> = {
         <div dialog-actions>
           @if (returning()) {
             <span class="refund">
-              {{
-                chosen().length ? 'Give back Rs. ' + money(refund()) : 'Tick the items coming back'
-              }}
+              {{ returnProblem() || 'Give back Rs. ' + money(refund()) }}
             </span>
             <button type="button" class="btn" (click)="returning.set(false)">Go back</button>
             <button
               type="button"
               class="btn primary"
-              [disabled]="!chosen().length"
+              [disabled]="!!returnProblem()"
               (click)="giveBack(s)"
             >
               Return items
@@ -222,6 +240,9 @@ export const SALE_STATUS: Record<SaleStatus, string> = {
     }
     .notice {
       margin-top: 10px;
+    }
+    .back {
+      width: 112px;
     }
     .refund {
       margin-right: auto;
@@ -255,7 +276,8 @@ export class BillsPage {
   protected readonly days = signal(7);
   protected readonly query = signal('');
   protected readonly returning = signal(false);
-  protected readonly chosen = signal<string[]>([]);
+  /** How much of each ticked line is coming back. Null while it is being typed. */
+  protected readonly chosen = signal<ReadonlyMap<string, number | null>>(new Map());
 
   protected readonly bills = computed(() => {
     const q = this.query().trim().toLowerCase();
@@ -273,9 +295,24 @@ export class BillsPage {
   protected readonly bill = computed(() =>
     this.store.data().sales.find((s) => s.id === this.openId()),
   );
+  protected readonly returns = computed<ReturnLine[]>(() =>
+    [...this.chosen()].map(([lineId, qty]) => ({ lineId, qty: qty ?? 0 })),
+  );
+  protected readonly returnProblem = computed(() => {
+    if (!this.chosen().size) return 'Tick the items coming back';
+    for (const line of this.bill()?.lines ?? []) {
+      if (!this.chosen().has(line.id)) continue;
+      const qty = this.chosen().get(line.id);
+      if (!qty) return `Enter how much ${line.name} is coming back`;
+      if (qty > this.left(line)) {
+        return `Only ${fmtQty(this.left(line), line.unit)} of ${line.name} can come back`;
+      }
+    }
+    return '';
+  });
   protected readonly refund = computed(() => {
     const bill = this.bill();
-    return bill ? refundFor(bill, this.chosen()) : 0;
+    return bill && !this.returnProblem() ? refundFor(bill, this.returns()) : 0;
   });
 
   protected itemsOf = (s: Sale) => s.lines.map((l) => l.name).join(', ');
@@ -290,13 +327,23 @@ export class BillsPage {
   }
 
   protected startReturn(sale: Sale) {
-    const left = sale.lines.filter((l) => !l.returned);
-    this.chosen.set(left.length === 1 ? [left[0].id] : []);
+    const open = sale.lines.filter((l) => this.left(l));
+    this.chosen.set(new Map(open.length === 1 ? [[open[0].id, this.left(open[0])]] : []));
     this.returning.set(true);
   }
 
-  protected toggle(id: string) {
-    this.chosen.update((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
+  protected left = (line: SaleLine) => line.qty - line.returned;
+
+  protected toggle(line: SaleLine) {
+    this.chosen.update((chosen) => {
+      const next = new Map(chosen);
+      if (!next.delete(line.id)) next.set(line.id, this.left(line));
+      return next;
+    });
+  }
+
+  protected setBack(lineId: string, qty: number | null) {
+    this.chosen.update((chosen) => new Map(chosen).set(lineId, qty));
   }
 
   protected reprint(sale: Sale) {
@@ -313,13 +360,10 @@ export class BillsPage {
     });
     if (!approval) return;
     try {
-      const saved = await this.store.run((api) => api.returnSale(sale.id, this.chosen(), approval));
-      const { cash, credit } = saved.refunds.at(-1)!;
-      const parts = [
-        cash && `Give Rs. ${fmtMoney(cash)} back.`,
-        credit && `Rs. ${fmtMoney(credit)} taken off the customer’s credit.`,
-      ];
-      this.ui.notify(`Items returned. ${parts.filter(Boolean).join(' ')}`);
+      const saved = await this.store.run((api) =>
+        api.returnSale(sale.id, this.returns(), approval),
+      );
+      this.ui.notify(`Items returned. ${refundText(saved.refunds.at(-1)!)}`);
       this.returning.set(false);
     } catch (e) {
       this.ui.notify(errorText(e), true);
@@ -327,10 +371,19 @@ export class BillsPage {
   }
 
   protected async voidBill(sale: Sale) {
+    const paid = sale.payments
+      .filter((p) => p.method !== 'CREDIT')
+      .map((p) => `Rs. ${fmtMoney(p.amount)} by ${PAY_LABEL[p.method].toLowerCase()}`);
+    const credit = creditPart(sale.payments);
     const approval = await this.ui.requestApproval({
       title: `Void bill ${sale.no}`,
-      message:
-        'Give the customer back what they paid. The items go back into stock and the bill stays in the records as void.',
+      message: [
+        paid.length && `Give back ${paid.join(' and ')}.`,
+        credit && `Rs. ${fmtMoney(credit)} comes off the customer’s credit.`,
+        'The items go back into stock and the bill stays in the records as void.',
+      ]
+        .filter(Boolean)
+        .join(' '),
       confirmLabel: 'Void this bill',
       danger: true,
     });

@@ -8,6 +8,7 @@ import {
   priceLine,
   rateFor,
   refundFor,
+  refunded,
   roundTotal,
   sumBy,
 } from '../core/calc';
@@ -26,6 +27,8 @@ import {
   Permission,
   PosData,
   Product,
+  Refund,
+  ReturnLine,
   Sale,
   SaleLine,
   Service,
@@ -131,6 +134,7 @@ export function addCredit(
 
 interface Settled {
   discountApprovedBy: string | null;
+  discountReason: string;
   rounding: Cents;
   total: Cents;
   payments: Payment[];
@@ -149,9 +153,12 @@ function settle(
 ): Settled {
   if (discount < 0 || discount > subtotal) fail('The discount cannot be more than the subtotal.');
   let discountApprovedBy: string | null = null;
+  let discountReason = '';
   const limit = percentOf(subtotal, db.settings.cashierDiscountLimit);
   if (discount > limit && !db.rolePermissions[user.role].includes('APPROVE')) {
-    discountApprovedBy = requireApproval(db, approval).approverId;
+    const ok = requireApproval(db, approval);
+    discountApprovedBy = ok.approverId;
+    discountReason = ok.reason.trim();
   }
   const net = subtotal - discount;
   const total = roundTotal(net, db.settings.roundTo);
@@ -178,10 +185,34 @@ function settle(
   }
   return {
     discountApprovedBy,
+    discountReason,
     rounding: total - net,
     total,
     payments: used.filter((p) => p.amount > 0),
     change,
+  };
+}
+
+/** Takes a refund off what the customer still owes for this bill or job, then the rest in cash. */
+function payBack(
+  db: MockDb,
+  ctx: Ctx,
+  doc: { no: string; customerId: string | null; payments: Payment[]; refunds: Refund[] },
+  amount: Cents,
+  approval: Approval,
+): Refund {
+  const creditLeft = creditPart(doc.payments) - sumBy(doc.refunds, (r) => r.credit);
+  const owed = doc.customerId ? Math.max(balanceOf(db, doc.customerId), 0) : 0;
+  const credit = Math.min(amount, creditLeft, owed);
+  if (credit > 0) addCredit(db, ctx, doc.customerId!, 'REVERSAL', doc.no, -credit);
+  return {
+    id: newId(db),
+    at: ctx.at.toISOString(),
+    by: ctx.userId,
+    approvedBy: approval.approverId,
+    reason: approval.reason,
+    cash: amount - credit,
+    credit,
   };
 }
 
@@ -205,6 +236,9 @@ export function createSale(db: MockDb, ctx: Ctx, req: NewSale): Sale {
       goldRate = found ? found.rate : fail(`No gold rate has been set for ${product.karat}.`);
     }
     const price = priceLine(product, l.qty, goldRate);
+    if (price.amount !== l.amount) {
+      fail(`The price of ${product.name} has changed. Go back and check the bill.`);
+    }
     moveStock(db, ctx, product, 'SALE', -l.qty, no);
     return {
       id: newId(db),
@@ -217,7 +251,7 @@ export function createSale(db: MockDb, ctx: Ctx, req: NewSale): Sale {
       rate: price.rate,
       making: price.making,
       amount: price.amount,
-      returned: false,
+      returned: 0,
     };
   });
 
@@ -276,38 +310,33 @@ export function returnSale(
   db: MockDb,
   ctx: Ctx,
   saleId: string,
-  lineIds: string[],
+  returns: ReturnLine[],
   approval: Approval,
 ): Sale {
   const sale = find(db.sales, saleId, 'Bill');
   const ok = requireApproval(db, approval);
   if (sale.status === 'VOID') fail(`Bill ${sale.no} has been voided.`);
-  const lines = sale.lines.filter((l) => lineIds.includes(l.id));
-  if (!lines.length) fail('Choose at least one item to return.');
-  if (lines.some((l) => l.returned)) fail('One of these items has already been returned.');
-
-  const amount = refundFor(sale, lineIds);
-  const creditLeft = creditPart(sale.payments) - sumBy(sale.refunds, (r) => r.credit);
-  const owed = sale.customerId ? Math.max(balanceOf(db, sale.customerId), 0) : 0;
-  const credit = Math.min(amount, creditLeft, owed);
-
-  for (const line of lines) {
-    line.returned = true;
-    const product = find(db.products, line.productId, 'Product');
-    moveStock(db, ctx, product, 'RETURN', line.qty, sale.no, `Return: ${ok.reason}`);
+  if (!returns.length) fail('Choose at least one item to return.');
+  if (new Set(returns.map((r) => r.lineId)).size < returns.length) {
+    fail('Enter each item only once.');
   }
-  if (credit > 0) addCredit(db, ctx, sale.customerId!, 'REVERSAL', sale.no, -credit);
-  sale.refunds.push({
-    id: newId(db),
-    at: ctx.at.toISOString(),
-    by: ctx.userId,
-    approvedBy: ok.approverId,
-    reason: ok.reason,
-    lineIds: [...lineIds],
-    cash: amount - credit,
-    credit,
-  });
-  sale.status = sale.lines.every((l) => l.returned) ? 'RETURNED' : 'PART_RETURNED';
+  for (const { lineId, qty } of returns) {
+    const line = find(sale.lines, lineId, 'Item');
+    const left = line.qty - line.returned;
+    if (!left) fail(`${line.name} has already been returned.`);
+    if (!Number.isInteger(qty) || qty <= 0) fail(`Enter how much ${line.name} is coming back.`);
+    if (qty > left) fail(`Only ${fmtQty(left, line.unit)} of ${line.name} can still be returned.`);
+  }
+
+  const refund = payBack(db, ctx, sale, refundFor(sale, returns), ok);
+  for (const { lineId, qty } of returns) {
+    const line = find(sale.lines, lineId, 'Item');
+    line.returned += qty;
+    const product = find(db.products, line.productId, 'Product');
+    moveStock(db, ctx, product, 'RETURN', qty, sale.no, `Return: ${ok.reason}`);
+  }
+  sale.refunds.push({ ...refund, lines: returns.map((r) => ({ ...r })) });
+  sale.status = sale.lines.every((l) => l.returned === l.qty) ? 'RETURNED' : 'PART_RETURNED';
   return sale;
 }
 
@@ -336,6 +365,7 @@ export function createJob(db: MockDb, ctx: Ctx, req: NewJob): Job {
           serviceId: id,
           name: find(db.services, id, 'Service').name,
           price: null,
+          fixedPrice: null,
           certificateNo: '',
           testResult: '',
         })),
@@ -345,12 +375,16 @@ export function createJob(db: MockDb, ctx: Ctx, req: NewJob): Job {
     subtotal: 0,
     discount: 0,
     discountApprovedBy: null,
+    discountReason: '',
+    priceApprovedBy: null,
+    priceReason: '',
     rounding: 0,
     total: 0,
     payments: [],
     change: 0,
     completed: null,
     cancelled: null,
+    refunds: [],
   };
   db.jobs.push(job);
   return job;
@@ -360,6 +394,7 @@ export function completeJob(db: MockDb, ctx: Ctx, jobId: string, req: JobComplet
   const user = requirePermission(db, ctx, 'JOB_COMPLETE');
   const job = find(db.jobs, jobId, 'Job');
   if (job.status !== 'OPEN') fail(`Job ${job.no} is already closed.`);
+  let priceChanged = false;
   for (const item of job.items) {
     for (const s of item.services) {
       const entered = req.services.find((e) => e.itemId === item.id && e.serviceId === s.serviceId);
@@ -367,9 +402,16 @@ export function completeJob(db: MockDb, ctx: Ctx, jobId: string, req: JobComplet
         fail(`Enter a price for ${s.name} on ${item.description}.`);
       }
       s.price = entered.price;
+      s.fixedPrice = db.services.find((x) => x.id === s.serviceId)?.defaultPrice ?? null;
+      if (s.fixedPrice !== null && s.price !== s.fixedPrice) priceChanged = true;
       s.certificateNo = entered.certificateNo.trim();
       s.testResult = entered.testResult.trim();
     }
+  }
+  if (priceChanged && !db.rolePermissions[user.role].includes('APPROVE')) {
+    const ok = requireApproval(db, req.priceApproval);
+    job.priceApprovedBy = ok.approverId;
+    job.priceReason = ok.reason.trim();
   }
   const subtotal = sumBy(job.items, (i) => sumBy(i.services, (s) => s.price ?? 0));
   const settled = settle(
@@ -404,6 +446,24 @@ export function cancelJob(db: MockDb, ctx: Ctx, jobId: string, approval: Approva
     approvedBy: ok.approverId,
     reason: ok.reason,
   };
+  return job;
+}
+
+/** The job stays completed. The refund is recorded next to it, like a return on a bill. */
+export function refundJob(
+  db: MockDb,
+  ctx: Ctx,
+  jobId: string,
+  amount: Cents,
+  approval: Approval,
+): Job {
+  const job = find(db.jobs, jobId, 'Job');
+  const ok = requireApproval(db, approval);
+  if (job.status !== 'COMPLETED') fail(`Job ${job.no} is not completed.`);
+  const left = job.total - refunded(job.refunds);
+  if (!Number.isInteger(amount) || amount <= 0) fail('Enter the amount to give back.');
+  if (amount > left) fail(`Only Rs. ${fmtMoney(left)} of this job can still be refunded.`);
+  job.refunds.push(payBack(db, ctx, job, amount, ok));
   return job;
 }
 

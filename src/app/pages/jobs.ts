@@ -2,7 +2,7 @@ import { DatePipe } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { daysBetween } from '../core/calc';
+import { daysBetween, refunded } from '../core/calc';
 import { Job, JobStatus } from '../core/models';
 import { PosStore } from '../core/pos-store';
 import { MoneyPipe } from '../shared/numbers';
@@ -107,7 +107,12 @@ const TABS: { status: JobStatus; label: string }[] = [
                     }
                     @case ('COMPLETED') {
                       <td class="nowrap">{{ j.completed?.at | date: 'd MMM, h:mm a' }}</td>
-                      <td class="num">{{ j.total | money }}</td>
+                      <td class="num">
+                        {{ j.total | money }}
+                        @if (refunded(j.refunds); as amount) {
+                          <span class="sub">{{ amount | money }} refunded</span>
+                        }
+                      </td>
                     }
                     @case ('CANCELLED') {
                       <td class="nowrap">{{ j.cancelled?.at | date: 'd MMM, h:mm a' }}</td>
@@ -132,6 +137,7 @@ const TABS: { status: JobStatus; label: string }[] = [
 export class JobsPage {
   protected readonly store = inject(PosStore);
   protected readonly tabs = TABS;
+  protected readonly refunded = refunded;
   protected readonly status = signal<JobStatus>('OPEN');
   protected readonly query = signal('');
 

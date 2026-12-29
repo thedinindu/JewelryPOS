@@ -14,7 +14,7 @@ const REPORTS = [
   { id: 'credit', label: 'Credit owed' },
   { id: 'jobs', label: 'Open jobs' },
   { id: 'prices', label: 'Price and rate changes' },
-  { id: 'reversals', label: 'Cancellations, voids and returns' },
+  { id: 'reversals', label: 'Cancellations, voids and refunds' },
   { id: 'backups', label: 'Backup history' },
 ] as const;
 type ReportId = (typeof REPORTS)[number]['id'];
@@ -94,6 +94,12 @@ type ReportId = (typeof REPORTS)[number]['id'];
                   <dd>{{ t.jobTotal | money }}</dd>
                   <dt>Of these, sold on credit</dt>
                   <dd>{{ t.sales.CREDIT + t.jobs.CREDIT | money }}</dd>
+                  @if (t.reversed) {
+                    <dt>Less voids, returns and refunds made this day</dt>
+                    <dd class="neg">-{{ t.reversed | money }}</dd>
+                  }
+                  <dt class="total">Net sales and services</dt>
+                  <dd class="total">{{ t.saleTotal + t.jobTotal - t.reversed | money }}</dd>
                 </dl>
               </div>
             }
@@ -297,7 +303,7 @@ type ReportId = (typeof REPORTS)[number]['id'];
             }
 
             @case ('reversals') {
-              <header><h2>Cancellations, voids and returns</h2></header>
+              <header><h2>Cancellations, voids and refunds</h2></header>
               <div class="table-wrap">
                 <table class="table">
                   <thead>
@@ -446,7 +452,7 @@ export class ReportsPage {
         t.jobs,
       ),
       row('Credit payments', 'Paid by credit customers', t.settlements),
-      row('Refunds', 'Given back for returns', t.refunds, -1),
+      row('Refunds', 'For returns, voids and jobs', t.refunds, -1),
     ];
   });
   protected dailyTotal(method: 'cash' | 'card' | 'bank') {
@@ -562,7 +568,12 @@ export class ReportsPage {
       ...jobs.flatMap((j) =>
         j.cancelled
           ? [{ ...j.cancelled, type: 'Job cancelled', no: j.no, amount: null as number | null }]
-          : [],
+          : j.refunds.map((r) => ({
+              ...r,
+              type: 'Job refunded',
+              no: j.no,
+              amount: r.cash + r.credit,
+            })),
       ),
     ].sort((a, b) => b.at.localeCompare(a.at));
   });

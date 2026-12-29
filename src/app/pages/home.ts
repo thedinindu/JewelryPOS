@@ -280,10 +280,10 @@ export class HomePage {
       { label: 'Services', note: count(t.jobCount, 'job') + ' completed', values: t.jobs },
       { label: 'Credit payments', note: 'Paid by credit customers', values: t.settlements },
     ];
-    if (t.refunds.CASH || t.refunds.CREDIT) {
+    if (t.reversed) {
       const { CASH, CARD, BANK, CREDIT } = t.refunds;
       const values = { CASH: -CASH, CARD: -CARD, BANK: -BANK, CREDIT: -CREDIT };
-      rows.push({ label: 'Refunds', note: 'Given back for returns', values });
+      rows.push({ label: 'Refunds', note: 'For returns, voids and jobs', values });
     }
     return rows;
   });
